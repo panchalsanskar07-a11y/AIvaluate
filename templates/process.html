@@ -1,0 +1,176 @@
+{% extends "base.html" %}
+{% block title %}AIvaluate — Processing{% endblock %}
+{% block content %}
+<h1>⚙ Processing Pipeline</h1>
+<p class="subtitle">File: <strong>{{ filename }}</strong></p>
+
+<div class="stepper" id="stepper">
+  <div class="step active" id="step-1"><div class="num">1</div><div>Extract Text</div></div>
+  <div class="step" id="step-2"><div class="num">2</div><div>LLM Clean</div></div>
+  <div class="step" id="step-3"><div class="num">3</div><div>Parse Questions</div></div>
+  <div class="step" id="step-4"><div class="num">4</div><div>Grade Answers</div></div>
+</div>
+
+<!-- Step 1: Extract -->
+<div class="card" id="card-extract">
+  <div class="flex justify-between items-center">
+    <h2>📄 Step 1: Extract Text (OCR)</h2>
+    <button class="btn btn-primary" id="btn-extract" onclick="runExtract()">▶ Run Extraction</button>
+  </div>
+  <div id="extract-status" class="mt-2 hidden">
+    <div class="flex items-center gap-1"><div class="spinner"></div> <span>Extracting text from PDF...</span></div>
+  </div>
+  <pre class="output mt-2 hidden" id="extract-output"></pre>
+</div>
+
+<!-- Step 2: Clean -->
+<div class="card hidden" id="card-clean">
+  <div class="flex justify-between items-center">
+    <h2>🧹 Step 2: LLM Cleaning & Anonymization</h2>
+    <button class="btn btn-primary" id="btn-clean" onclick="runClean()">▶ Run Cleaning</button>
+  </div>
+  <div id="clean-status" class="mt-2 hidden">
+    <div class="flex items-center gap-1"><div class="spinner"></div> <span>Cleaning with LLM (this may take 10-30s)...</span></div>
+  </div>
+  <pre class="output mt-2 hidden" id="clean-output"></pre>
+</div>
+
+<!-- Step 3: Parse -->
+<div class="card hidden" id="card-parse">
+  <div class="flex justify-between items-center">
+    <h2>🔍 Step 3: Parse Questions</h2>
+    <button class="btn btn-primary" id="btn-parse" onclick="runParse()">▶ Parse Questions</button>
+  </div>
+  <div id="parse-status" class="mt-2 hidden">
+    <div class="flex items-center gap-1"><div class="spinner"></div> <span>Parsing question boundaries...</span></div>
+  </div>
+  <pre class="output mt-2 hidden" id="parse-output"></pre>
+</div>
+
+<!-- Step 4: Grade -->
+<div class="card hidden" id="card-grade">
+  <div class="flex justify-between items-center">
+    <h2>🧠 Step 4: Rubric-Guided Grading + FAISS</h2>
+    <button class="btn btn-primary" id="btn-grade" onclick="runGrade()">▶ Start Grading</button>
+  </div>
+  <div id="grade-status" class="mt-2 hidden">
+    <div class="flex items-center gap-1"><div class="spinner"></div> <span>Grading answers (may take 30-60s)...</span></div>
+  </div>
+  <div id="grade-output" class="mt-2 hidden"></div>
+</div>
+
+<!-- Run All -->
+<div class="mt-2 flex gap-1">
+  <button class="btn btn-success" id="btn-run-all" onclick="runAll()" style="font-size:1.05rem; padding:.8rem 2rem;">
+    🚀 Run Entire Pipeline
+  </button>
+  <a href="{{ url_for('upload') }}" class="btn btn-secondary">← Upload Another</a>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+function show(id) { document.getElementById(id).classList.remove('hidden'); }
+function hide(id) { document.getElementById(id).classList.add('hidden'); }
+function setStep(n) {
+  for (let i=1;i<=4;i++) {
+    const el = document.getElementById('step-'+i);
+    el.classList.remove('active','done');
+    if (i < n) el.classList.add('done');
+    else if (i === n) el.classList.add('active');
+  }
+}
+
+async function postJSON(url) {
+  const resp = await fetch(url, {method:'POST', headers:{'Content-Type':'application/json'}});
+  return resp.json();
+}
+
+async function runExtract() {
+  show('extract-status'); hide('extract-output');
+  document.getElementById('btn-extract').disabled = true;
+  const data = await postJSON('/api/extract');
+  hide('extract-status');
+  const out = document.getElementById('extract-output');
+  if (data.error) { out.textContent = '❌ Error: ' + data.error; }
+  else { out.textContent = data.raw_text + '\n\n[Total: ' + data.total_chars + ' characters]'; }
+  show('extract-output');
+  show('card-clean');
+  setStep(2);
+}
+
+async function runClean() {
+  show('clean-status'); hide('clean-output');
+  document.getElementById('btn-clean').disabled = true;
+  const data = await postJSON('/api/clean');
+  hide('clean-status');
+  const out = document.getElementById('clean-output');
+  if (data.error) { out.textContent = '❌ Error: ' + data.error; }
+  else { out.textContent = data.cleaned_text; }
+  show('clean-output');
+  show('card-parse');
+  setStep(3);
+}
+
+async function runParse() {
+  show('parse-status'); hide('parse-output');
+  document.getElementById('btn-parse').disabled = true;
+  const data = await postJSON('/api/parse');
+  hide('parse-status');
+  const out = document.getElementById('parse-output');
+  if (data.error) { out.textContent = '❌ Error: ' + data.error; }
+  else {
+    let s = '';
+    for (const [q, ans] of Object.entries(data.answers)) {
+      s += `── ${q} ──\n${ans.substring(0,300)}${ans.length>300?'...':''}\n\n`;
+    }
+    out.textContent = s || 'No questions detected.';
+  }
+  show('parse-output');
+  show('card-grade');
+  setStep(4);
+}
+
+async function runGrade() {
+  show('grade-status'); hide('grade-output');
+  document.getElementById('btn-grade').disabled = true;
+  const data = await postJSON('/api/grade');
+  hide('grade-status');
+  const out = document.getElementById('grade-output');
+  if (data.error) {
+    out.innerHTML = '<div class="alert alert-error">❌ ' + data.error + '</div>';
+  } else {
+    let html = '<table><thead><tr><th>Question</th><th>LLM Marks</th><th>FAISS Score</th><th>Feedback</th></tr></thead><tbody>';
+    for (const r of data.results) {
+      const pct = (typeof r.marks === 'number') ? (r.marks / r.max_marks) : -1;
+      const cls = pct >= 0.7 ? 'score-high' : pct >= 0.4 ? 'score-mid' : pct >= 0 ? 'score-low' : '';
+      const marksDisplay = typeof r.marks === 'number' ? r.marks + ' / ' + r.max_marks : r.marks;
+      const faissDisplay = typeof r.faiss_score === 'number' ? r.faiss_score + ' / ' + r.max_marks : r.faiss_score;
+      html += `<tr>
+        <td><strong>${r.question}</strong></td>
+        <td><span class="score-badge ${cls}">${marksDisplay}</span></td>
+        <td>${faissDisplay}</td>
+        <td>${r.feedback}</td>
+      </tr>`;
+    }
+    html += '</tbody></table>';
+    html += `<div class="mt-2" style="text-align:right; font-size:1.1rem;">
+      <strong>Total: <span class="score-badge score-high">${data.total_marks} / ${data.total_max}</span></strong>
+    </div>`;
+    out.innerHTML = html;
+  }
+  show('grade-output');
+  setStep(5);
+}
+
+async function runAll() {
+  document.getElementById('btn-run-all').disabled = true;
+  document.getElementById('btn-run-all').textContent = '⏳ Running...';
+  await runExtract();
+  await runClean();
+  await runParse();
+  await runGrade();
+  document.getElementById('btn-run-all').textContent = '✅ Done!';
+}
+</script>
+{% endblock %}

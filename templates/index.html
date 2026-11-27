@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block title %}AIvaluate — Automated Answer Evaluation{% endblock %}
+{% block content %}
+<div style="text-align:center; padding: 2.5rem 0 1.5rem;">
+  <h1 style="font-size:2rem;">Automated Answer Evaluation</h1>
+  <p class="page-subtitle" style="max-width:480px; margin:0 auto;">
+    Upload scanned answer scripts, set your rubrics, and let AI grade them — with semantic similarity benchmarking built in.
+  </p>
+  <a href="{{ url_for('upload') }}" class="btn btn-primary" style="margin-top:1rem; padding:.65rem 2rem; font-size:.95rem;">
+    Get Started →
+  </a>
+</div>
+
+<div class="section-label mt-3">How it works</div>
+<div class="features-grid">
+  <div class="feature">
+    <div class="feature-icon" style="background:var(--accent-soft); color:var(--accent);">📄</div>
+    <h3>PDF Extraction</h3>
+    <p>Upload any answer-script PDF. We extract text page by page using PyMuPDF.</p>
+  </div>
+  <div class="feature">
+    <div class="feature-icon" style="background:var(--amber-soft); color:var(--amber);">✨</div>
+    <h3>Smart Cleanup</h3>
+    <p>GPT-4o-mini corrects OCR artifacts, fixes spacing issues, and redacts student names automatically.</p>
+  </div>
+  <div class="feature">
+    <div class="feature-icon" style="background:var(--green-soft); color:var(--green);">🎯</div>
+    <h3>Rubric-Based Grading</h3>
+    <p>Each answer is compared against your reference answers and rubrics, then scored with concise feedback.</p>
+  </div>
+  <div class="feature">
+    <div class="feature-icon" style="background:var(--red-soft); color:var(--red);">📊</div>
+    <h3>FAISS Benchmark</h3>
+    <p>Cosine similarity scores via sentence embeddings give you an independent accuracy baseline.</p>
+  </div>
+</div>
+
+<div class="card mt-3" style="text-align:center;">
+  <div class="section-label">Pipeline</div>
+  <div class="steps">
+    <div class="step-item"><div class="step-num">1</div><div>Upload</div></div>
+    <div class="step-item"><div class="step-num">2</div><div>Extract</div></div>
+    <div class="step-item"><div class="step-num">3</div><div>Clean</div></div>
+    <div class="step-item"><div class="step-num">4</div><div>Parse</div></div>
+    <div class="step-item"><div class="step-num">5</div><div>Grade</div></div>
+  </div>
+  <p class="text-sm text-secondary">Set up your reference answers first, then upload a PDF and run the pipeline.</p>
+</div>
+{% endblock %}

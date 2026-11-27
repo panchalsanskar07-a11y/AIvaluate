@@ -1,0 +1,20 @@
+# Environment & secrets
+.env
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+
+# Uploads (user data)
+uploads/*
+!uploads/.gitkeep
+
+# Cloudflare tunnel (local dev only)
+cloudflared.exe
+tunnel.log
+start_tunnel.ps1
+
+# OS files
+.DS_Store
+Thumbs.db

@@ -1,0 +1,8 @@
+.env
+__pycache__/
+uploads/*
+!uploads/.gitkeep
+*.pyc
+cloudflared.exe
+tunnel.log
+start_tunnel.ps1

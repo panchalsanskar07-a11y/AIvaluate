@@ -1,0 +1,426 @@
+"""
+AIvaluate — Automated Answer Script Evaluation
+================================================
+A hybrid AI system that uses:
+  • OCR (PyMuPDF) to extract text from scanned answer-script PDFs
+  • An LLM (GPT-4o-mini via OpenAI API) to clean OCR output & grade answers
+  • FAISS + Sentence-Transformers for semantic-similarity benchmarking
+"""
+
+import os, re, json, uuid, traceback
+from pathlib import Path
+
+from flask import (
+    Flask, render_template, request, redirect,
+    url_for, flash, jsonify, session
+)
+from werkzeug.utils import secure_filename
+from dotenv import load_dotenv
+
+load_dotenv()
+
+# ── App config ────────────────────────────────────────────────
+app = Flask(__name__)
+app.secret_key = os.getenv("FLASK_SECRET_KEY", "dev-fallback-key")
+app.config["UPLOAD_FOLDER"] = os.path.join(app.root_path, "uploads")
+app.config["MAX_CONTENT_LENGTH"] = 50 * 1024 * 1024  # 50 MB
+os.makedirs(app.config["UPLOAD_FOLDER"], exist_ok=True)
+
+# ── Server-side data store (avoids cookie size limits) ────────
+_store = {}  # sid -> dict
+
+def get_store():
+    """Get the per-session server-side data dict."""
+    sid = session.get("sid")
+    if not sid:
+        sid = uuid.uuid4().hex
+        session["sid"] = sid
+    if sid not in _store:
+        _store[sid] = {}
+    return _store[sid]
+
+ALLOWED_EXTENSIONS = {"pdf"}
+
+# ── OpenAI client (lazy) ─────────────────────────────────────
+_client = None
+
+def get_openai_client():
+    global _client
+    if _client is None:
+        from openai import OpenAI
+        api_key = os.getenv("OPENAI_API_KEY", "")
+        base_url = os.getenv("AZURE_OPENAI_ENDPOINT")
+        if base_url:
+            _client = OpenAI(
+                api_key=api_key,
+                base_url=base_url,
+            )
+        else:
+            _client = OpenAI(api_key=api_key)
+    return _client
+
+LLM_MODEL = os.getenv("LLM_MODEL", "gpt-4o-mini")
+
+# ── FAISS + Sentence-Transformers (lazy) ──────────────────────
+_embedder = None
+_faiss_available = True
+
+def get_embedder():
+    global _embedder, _faiss_available
+    if _embedder is None:
+        try:
+            from sentence_transformers import SentenceTransformer
+            _embedder = SentenceTransformer("all-MiniLM-L6-v2")
+        except Exception:
+            _faiss_available = False
+    return _embedder
+
+
+# ── Helpers ───────────────────────────────────────────────────
+
+def allowed_file(filename):
+    return "." in filename and filename.rsplit(".", 1)[1].lower() in ALLOWED_EXTENSIONS
+
+
+def extract_text_from_pdf(filepath):
+    """Extract text page-by-page using PyMuPDF (replaces Azure Document Intelligence)."""
+    import pymupdf
+    doc = pymupdf.open(filepath)
+    pages = []
+    for page in doc:
+        text = page.get_text()
+        if text.strip():
+            pages.append(text)
+    doc.close()
+    return "\n\n--- PAGE BREAK ---\n\n".join(pages)
+
+
+def clean_text_with_llm(raw_text: str) -> str:
+    """Use the LLM to fix OCR errors, normalize formatting, and anonymize."""
+    client = get_openai_client()
+    prompt = (
+        "You are an OCR post-processor for scanned student answer scripts.\n"
+        "Given the raw OCR text below:\n"
+        "1. Fix obvious spelling and punctuation errors caused by OCR.\n"
+        "2. Improve spacing and formatting.\n"
+        "3. Remove or replace any personal identifiers (names, roll numbers, seat numbers) with [REDACTED].\n"
+        "4. Preserve the student's intended meaning exactly.\n"
+        "5. Keep question numbers (e.g. Q1, Q2) intact.\n\n"
+        "Return ONLY the cleaned text, nothing else.\n\n"
+        "--- RAW OCR TEXT ---\n" + raw_text[:12000]
+    )
+    resp = client.chat.completions.create(
+        model=LLM_MODEL,
+        messages=[{"role": "user", "content": prompt}],
+        temperature=0.1,
+        max_tokens=4096,
+    )
+    return resp.choices[0].message.content.strip()
+
+
+def parse_questions(text: str) -> dict:
+    """Split cleaned text into {question_id: answer_text} using regex."""
+    pattern = r"(?:^|\n)\s*(Q\.?\s*\d+[a-z]?[\.\)\:]?)"
+    parts = re.split(pattern, text, flags=re.IGNORECASE)
+
+    answers = {}
+    # parts[0] = text before first Q marker (ignored)
+    # parts[1], parts[2] = Q marker, answer text
+    i = 1
+    while i < len(parts) - 1:
+        q_label = re.sub(r"[^0-9a-zA-Z]", "", parts[i]).upper()
+        if not q_label.startswith("Q"):
+            q_label = "Q" + q_label
+        answer_text = parts[i + 1].strip()
+        if answer_text:
+            answers[q_label] = answer_text
+        i += 2
+
+    # Fallback: if no Qs were found, treat the whole thing as Q1
+    if not answers and text.strip():
+        answers["Q1"] = text.strip()
+
+    return answers
+
+
+def grade_answer(question_id, student_answer, ref_answer, rubric, max_marks):
+    """Rubric-guided LLM evaluation. Returns {marks, feedback}."""
+    client = get_openai_client()
+    prompt = (
+        f"You are a strict but fair examiner.\n\n"
+        f"**Question:** {question_id}\n"
+        f"**Maximum Marks:** {max_marks}\n"
+        f"**Reference Answer:**\n{ref_answer}\n\n"
+        f"**Marking Rubric:**\n{rubric}\n\n"
+        f"**Student Answer:**\n{student_answer}\n\n"
+        f"Instructions:\n"
+        f"1. Compare the student answer with the reference answer according to the rubric.\n"
+        f"2. Award marks out of {max_marks}. Be precise (half-marks allowed).\n"
+        f"3. Provide ONE concise line of feedback.\n\n"
+        f"Respond in this EXACT JSON format:\n"
+        f'{{"marks": <number>, "feedback": "<one-line feedback>"}}'
+    )
+    resp = client.chat.completions.create(
+        model=LLM_MODEL,
+        messages=[{"role": "user", "content": prompt}],
+        temperature=0.0,
+        max_tokens=300,
+    )
+    raw = resp.choices[0].message.content.strip()
+    # Extract JSON from the response
+    json_match = re.search(r'\{.*\}', raw, re.DOTALL)
+    if json_match:
+        return json.loads(json_match.group())
+    return {"marks": 0, "feedback": "Could not parse LLM response."}
+
+
+def faiss_similarity_score(student_answer: str, ref_answer: str, max_marks: float) -> float:
+    """Compute FAISS-based cosine similarity score scaled to max_marks."""
+    embedder = get_embedder()
+    if embedder is None:
+        return -1  # unavailable
+    import numpy as np
+    try:
+        import faiss
+    except ImportError:
+        return -1
+    embs = embedder.encode([student_answer, ref_answer], normalize_embeddings=True)
+    embs = np.array(embs, dtype="float32")
+    index = faiss.IndexFlatIP(embs.shape[1])
+    index.add(embs[1:2])
+    D, _ = index.search(embs[0:1], 1)
+    similarity = float(D[0][0])
+    return round(similarity * max_marks, 2)
+
+
+# ── Reference answers store (in-memory for demo) ─────────────
+# Users configure these through the UI; stored in session.
+DEFAULT_REFERENCES = {
+    "Q1": {"ref_answer": "", "rubric": "", "max_marks": 10},
+    "Q2": {"ref_answer": "", "rubric": "", "max_marks": 10},
+    "Q3": {"ref_answer": "", "rubric": "", "max_marks": 10},
+    "Q4": {"ref_answer": "", "rubric": "", "max_marks": 10},
+    "Q5": {"ref_answer": "", "rubric": "", "max_marks": 10},
+}
+
+
+# ── Routes ────────────────────────────────────────────────────
+
+@app.route("/")
+def index():
+    return render_template("index.html")
+
+
+@app.route("/settings", methods=["GET", "POST"])
+def settings():
+    if request.method == "POST":
+        api_key = request.form.get("api_key", "").strip()
+        model = request.form.get("model", "gpt-4o-mini").strip()
+        if api_key:
+            os.environ["OPENAI_API_KEY"] = api_key
+            global _client
+            _client = None  # force re-init
+        if model:
+            os.environ["LLM_MODEL"] = model
+            global LLM_MODEL
+            LLM_MODEL = model
+        flash("Settings saved successfully!", "success")
+        return redirect(url_for("settings"))
+    return render_template("settings.html",
+                           api_key=os.getenv("OPENAI_API_KEY", ""),
+                           model=LLM_MODEL)
+
+
+@app.route("/references", methods=["GET", "POST"])
+def references():
+    store = get_store()
+    refs = store.get("references", DEFAULT_REFERENCES)
+    if request.method == "POST":
+        new_refs = {}
+        q_ids = request.form.getlist("q_id")
+        ref_answers = request.form.getlist("ref_answer")
+        rubrics = request.form.getlist("rubric")
+        max_marks_list = request.form.getlist("max_marks")
+        for i, q_id in enumerate(q_ids):
+            q_id = q_id.strip().upper()
+            if q_id:
+                new_refs[q_id] = {
+                    "ref_answer": ref_answers[i] if i < len(ref_answers) else "",
+                    "rubric": rubrics[i] if i < len(rubrics) else "",
+                    "max_marks": float(max_marks_list[i]) if i < len(max_marks_list) and max_marks_list[i] else 10,
+                }
+        store["references"] = new_refs
+        flash(f"Saved {len(new_refs)} reference answer(s).", "success")
+        return redirect(url_for("references"))
+    return render_template("references.html", references=refs)
+
+
+@app.route("/upload", methods=["GET", "POST"])
+def upload():
+    if request.method == "POST":
+        if "file" not in request.files:
+            flash("No file uploaded.", "error")
+            return redirect(request.url)
+        file = request.files["file"]
+        if file.filename == "":
+            flash("No file selected.", "error")
+            return redirect(request.url)
+        if not allowed_file(file.filename):
+            flash("Only PDF files are allowed.", "error")
+            return redirect(request.url)
+
+        filename = secure_filename(file.filename)
+        unique_name = f"{uuid.uuid4().hex[:8]}_{filename}"
+        filepath = os.path.join(app.config["UPLOAD_FOLDER"], unique_name)
+        file.save(filepath)
+
+        store = get_store()
+        store["last_upload"] = filepath
+        store["last_filename"] = filename
+        flash(f"Uploaded '{filename}' successfully!", "success")
+        return redirect(url_for("process"))
+    return render_template("upload.html")
+
+
+@app.route("/process")
+def process():
+    store = get_store()
+    filepath = store.get("last_upload")
+    filename = store.get("last_filename", "unknown")
+    if not filepath or not os.path.exists(filepath):
+        flash("No file to process. Please upload a PDF first.", "error")
+        return redirect(url_for("upload"))
+    return render_template("process.html", filename=filename)
+
+
+@app.route("/api/extract", methods=["POST"])
+def api_extract():
+    """Step 1: Extract text from PDF via PyMuPDF OCR."""
+    store = get_store()
+    filepath = store.get("last_upload")
+    if not filepath:
+        return jsonify({"error": "No file uploaded"}), 400
+    try:
+        raw_text = extract_text_from_pdf(filepath)
+        store["raw_text"] = raw_text
+        return jsonify({"status": "ok", "raw_text": raw_text[:5000],
+                        "total_chars": len(raw_text)})
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route("/api/clean", methods=["POST"])
+def api_clean():
+    """Step 2: Clean OCR text using LLM."""
+    store = get_store()
+    raw_text = store.get("raw_text", "")
+    if not raw_text:
+        return jsonify({"error": "No extracted text. Run extraction first."}), 400
+    api_key = os.getenv("OPENAI_API_KEY", "")
+    if not api_key or api_key == "sk-your-key-here":
+        return jsonify({"error": "Please set your OpenAI API key in Settings first."}), 400
+    try:
+        cleaned = clean_text_with_llm(raw_text)
+        store["cleaned_text"] = cleaned
+        return jsonify({"status": "ok", "cleaned_text": cleaned})
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route("/api/parse", methods=["POST"])
+def api_parse():
+    """Step 3: Parse questions from cleaned text."""
+    store = get_store()
+    cleaned = store.get("cleaned_text", "")
+    if not cleaned:
+        return jsonify({"error": "No cleaned text. Run cleaning first."}), 400
+    try:
+        answers = parse_questions(cleaned)
+        store["parsed_answers"] = answers
+        return jsonify({"status": "ok", "answers": answers})
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route("/api/grade", methods=["POST"])
+def api_grade():
+    """Step 4: Grade each answer using LLM + FAISS benchmark."""
+    store = get_store()
+    answers = store.get("parsed_answers", {})
+    refs = store.get("references", DEFAULT_REFERENCES)
+    api_key = os.getenv("OPENAI_API_KEY", "")
+
+    if not answers:
+        return jsonify({"error": "No parsed answers. Run parsing first."}), 400
+    if not api_key or api_key == "sk-your-key-here":
+        return jsonify({"error": "Please set your OpenAI API key in Settings."}), 400
+
+    results = []
+    total_marks = 0
+    total_max = 0
+
+    for q_id, student_ans in answers.items():
+        ref = refs.get(q_id, {})
+        ref_answer = ref.get("ref_answer", "")
+        rubric = ref.get("rubric", "Award marks based on correctness and completeness.")
+        max_marks = ref.get("max_marks", 10)
+
+        if not ref_answer:
+            results.append({
+                "question": q_id,
+                "marks": "N/A",
+                "max_marks": max_marks,
+                "feedback": "No reference answer configured for this question.",
+                "faiss_score": "N/A",
+                "student_answer_preview": student_ans[:200],
+            })
+            continue
+
+        # LLM grading
+        try:
+            grade_result = grade_answer(q_id, student_ans, ref_answer, rubric, max_marks)
+            marks = grade_result.get("marks", 0)
+            feedback = grade_result.get("feedback", "")
+        except Exception as e:
+            marks = "ERROR"
+            feedback = str(e)
+
+        # FAISS benchmark
+        try:
+            faiss_score = faiss_similarity_score(student_ans, ref_answer, max_marks)
+        except Exception:
+            faiss_score = -1
+
+        if isinstance(marks, (int, float)):
+            total_marks += marks
+            total_max += max_marks
+
+        results.append({
+            "question": q_id,
+            "marks": marks,
+            "max_marks": max_marks,
+            "feedback": feedback,
+            "faiss_score": faiss_score if faiss_score >= 0 else "N/A",
+            "student_answer_preview": student_ans[:200],
+        })
+
+    store["results"] = results
+    return jsonify({
+        "status": "ok",
+        "results": results,
+        "total_marks": total_marks,
+        "total_max": total_max,
+    })
+
+
+@app.route("/results")
+def results():
+    store = get_store()
+    res = store.get("results", [])
+    return render_template("results.html", results=res)
+
+
+# ── Entry point ───────────────────────────────────────────────
+if __name__ == "__main__":
+    port = int(os.getenv("PORT", 7860))
+    app.run(debug=False, host="0.0.0.0", port=port)

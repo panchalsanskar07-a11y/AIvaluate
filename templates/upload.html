@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block title %}AIvaluate — Upload{% endblock %}
+{% block content %}
+<h1>📤 Upload Answer Script</h1>
+<p class="subtitle">Upload a scanned answer-script PDF for automated evaluation.</p>
+
+<div class="card">
+  <form method="POST" enctype="multipart/form-data" id="upload-form">
+    <div class="dropzone" id="dropzone" onclick="document.getElementById('file-input').click()">
+      <div class="icon">📄</div>
+      <p><strong>Click to choose</strong> or drag & drop a PDF here</p>
+      <p class="text-dim mt-1" style="font-size:.8rem">Max file size: 50 MB</p>
+      <p id="file-name" class="mt-1" style="color:var(--accent-light); font-weight:600;"></p>
+    </div>
+    <input type="file" id="file-input" name="file" accept=".pdf" style="display:none" />
+
+    <div class="mt-2">
+      <button type="submit" class="btn btn-primary" id="upload-btn" disabled>
+        📤 Upload & Continue
+      </button>
+    </div>
+  </form>
+</div>
+
+<div class="alert alert-info">
+  <strong>Tip:</strong> Before uploading, set up your <a href="{{ url_for('references') }}" style="color:var(--accent-light)">Reference Answers & Rubrics</a>
+  and your <a href="{{ url_for('settings') }}" style="color:var(--accent-light)">API Key</a>.
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const dropzone = document.getElementById('dropzone');
+const fileInput = document.getElementById('file-input');
+const fileName  = document.getElementById('file-name');
+const uploadBtn = document.getElementById('upload-btn');
+
+fileInput.addEventListener('change', () => {
+  if (fileInput.files.length) {
+    fileName.textContent = '📎 ' + fileInput.files[0].name;
+    uploadBtn.disabled = false;
+  }
+});
+
+dropzone.addEventListener('dragover', e => { e.preventDefault(); dropzone.classList.add('dragover'); });
+dropzone.addEventListener('dragleave', () => dropzone.classList.remove('dragover'));
+dropzone.addEventListener('drop', e => {
+  e.preventDefault();
+  dropzone.classList.remove('dragover');
+  if (e.dataTransfer.files.length) {
+    fileInput.files = e.dataTransfer.files;
+    fileName.textContent = '📎 ' + e.dataTransfer.files[0].name;
+    uploadBtn.disabled = false;
+  }
+});
+</script>
+{% endblock %}

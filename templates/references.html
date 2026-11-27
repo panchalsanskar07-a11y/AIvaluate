@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% block title %}AIvaluate — Reference Answers{% endblock %}
+{% block content %}
+<h1>📚 Reference Answers & Rubrics</h1>
+<p class="subtitle">Configure the faculty-provided reference answers, marking rubrics, and maximum marks for each question.</p>
+
+<div class="card">
+  <form method="POST" id="ref-form">
+    <div id="questions-container">
+      {% for q_id, ref in references.items() %}
+      <div class="question-block card" style="background:var(--bg-input); margin-bottom:1rem;">
+        <div class="flex justify-between items-center mb-2">
+          <h3 style="color:var(--accent-light);">{{ q_id }}</h3>
+          <button type="button" class="btn btn-danger btn-sm remove-btn" onclick="this.closest('.question-block').remove()">✕ Remove</button>
+        </div>
+        <input type="hidden" name="q_id" value="{{ q_id }}">
+        <label>Reference Answer</label>
+        <textarea name="ref_answer" rows="3" placeholder="Enter the model / ideal answer...">{{ ref.ref_answer }}</textarea>
+        <label>Marking Rubric</label>
+        <textarea name="rubric" rows="2" placeholder="e.g. Full marks for mentioning X, Y, Z; half marks if only partial...">{{ ref.rubric }}</textarea>
+        <label>Maximum Marks</label>
+        <input type="number" name="max_marks" value="{{ ref.max_marks }}" min="0" step="0.5" style="max-width:120px;">
+      </div>
+      {% endfor %}
+    </div>
+
+    <div class="flex gap-1 mt-2">
+      <button type="button" class="btn btn-secondary" onclick="addQuestion()">➕ Add Question</button>
+      <button type="submit" class="btn btn-primary">💾 Save All References</button>
+    </div>
+  </form>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let qCount = document.querySelectorAll('.question-block').length;
+
+function addQuestion() {
+  qCount++;
+  const id = 'Q' + qCount;
+  const html = `
+    <div class="question-block card" style="background:var(--bg-input); margin-bottom:1rem;">
+      <div class="flex justify-between items-center mb-2">
+        <h3 style="color:var(--accent-light);">${id}</h3>
+        <button type="button" class="btn btn-danger btn-sm remove-btn" onclick="this.closest('.question-block').remove()">✕ Remove</button>
+      </div>
+      <input type="hidden" name="q_id" value="${id}">
+      <label>Reference Answer</label>
+      <textarea name="ref_answer" rows="3" placeholder="Enter the model / ideal answer..."></textarea>
+      <label>Marking Rubric</label>
+      <textarea name="rubric" rows="2" placeholder="e.g. Full marks for mentioning X, Y, Z..."></textarea>
+      <label>Maximum Marks</label>
+      <input type="number" name="max_marks" value="10" min="0" step="0.5" style="max-width:120px;">
+    </div>`;
+  document.getElementById('questions-container').insertAdjacentHTML('beforeend', html);
+}
+</script>
+{% endblock %}
