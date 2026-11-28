@@ -2,28 +2,49 @@
 {% block title %}AIvaluate — Settings{% endblock %}
 {% block content %}
 <h1>Settings</h1>
-<p class="page-subtitle">Configure your OpenAI API key and model for grading.</p>
+<p class="page-subtitle">Configure your OpenAI or Gemini API key and model for grading.</p>
 
 <div class="card">
+  {% if server_configured %}
+    <div class="alert alert-success" style="margin-bottom: 1rem;">
+      A server API key is already configured — you can use AIvaluate without entering a key.
+      {% if has_session_key %}
+        You are currently overriding it with your own session key.
+      {% endif %}
+    </div>
+  {% elif has_session_key %}
+    <div class="alert alert-success" style="margin-bottom: 1rem;">
+      A custom API key is saved for your current browser session.
+    </div>
+  {% endif %}
+
   <form method="POST">
-    <label for="api_key">API Key</label>
+    <label for="api_key">API Key {% if server_configured or has_session_key %}(optional override){% endif %}</label>
     <input type="password" id="api_key" name="api_key"
-           value="{{ api_key }}"
-           placeholder="sk-..." autocomplete="off" />
+           value=""
+           placeholder="{% if has_session_key %}Session key active (enter new key to replace){% elif server_configured %}Using server key (enter yours to override){% else %}sk-... or AIza...{% endif %}"
+           autocomplete="off" />
 
     <label for="model">Model</label>
     <select id="model" name="model">
-      <option value="gpt-4o-mini" {% if model == 'gpt-4o-mini' %}selected{% endif %}>gpt-4o-mini (fast, affordable)</option>
-      <option value="gpt-4o" {% if model == 'gpt-4o' %}selected{% endif %}>gpt-4o (higher quality)</option>
-      <option value="gpt-4-turbo" {% if model == 'gpt-4-turbo' %}selected{% endif %}>gpt-4-turbo</option>
-      <option value="gpt-3.5-turbo" {% if model == 'gpt-3.5-turbo' %}selected{% endif %}>gpt-3.5-turbo (cheapest)</option>
+      <option value="gemini-4-hydrogen" {% if model == 'gemini-4-hydrogen' %}selected{% endif %}>gemini-4-hydrogen (Google Gemini — free tier available)</option>
+      <option value="gemini-3.8-flash" {% if model == 'gemini-3.8-flash' %}selected{% endif %}>gemini-3.8-flash (Google Gemini)</option>
+      <option value="gpt-4o-mini" {% if model == 'gpt-4o-mini' %}selected{% endif %}>gpt-4o-mini (OpenAI — fast, affordable)</option>
+      <option value="gpt-4o" {% if model == 'gpt-4o' %}selected{% endif %}>gpt-4o (OpenAI — higher quality)</option>
+      <option value="gpt-4-turbo" {% if model == 'gpt-4-turbo' %}selected{% endif %}>gpt-4-turbo (OpenAI)</option>
+      <option value="gpt-3.5-turbo" {% if model == 'gpt-3.5-turbo' %}selected{% endif %}>gpt-3.5-turbo (OpenAI)</option>
     </select>
 
     <div class="alert alert-info">
-      Get an API key at <a href="https://platform.openai.com/api-keys" target="_blank" style="color:var(--accent); text-decoration:underline;">platform.openai.com</a>. Azure OpenAI endpoints are also compatible.
+      Get a free Gemini key at <a href="https://aistudio.google.com/apikey" target="_blank" style="color:var(--accent); text-decoration:underline;">aistudio.google.com/apikey</a> or an OpenAI key at <a href="https://platform.openai.com/api-keys" target="_blank" style="color:var(--accent); text-decoration:underline;">platform.openai.com</a>.
     </div>
 
-    <button type="submit" class="btn btn-primary">Save Settings</button>
+    <div style="display:flex; gap:0.75rem; align-items:center;">
+      <button type="submit" class="btn btn-primary">Save Settings</button>
+      {% if has_session_key %}
+        <button type="submit" name="clear_key" value="1" class="btn">Clear Session Key</button>
+      {% endif %}
+    </div>
   </form>
 </div>
 {% endblock %}

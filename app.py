@@ -41,25 +41,48 @@ def get_store():
 
 ALLOWED_EXTENSIONS = {"pdf"}
 
-# ── OpenAI client (lazy) ─────────────────────────────────────
-_client = None
+GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
+
+
+def get_server_api_key() -> str:
+    """Return the server-configured API key (OpenAI or Gemini), if any."""
+    return (os.getenv("OPENAI_API_KEY") or os.getenv("GEMINI_API_KEY") or "").strip()
+
+
+def get_llm_config():
+    """Resolve effective (api_key, base_url, model) with per-session overrides."""
+    store = get_store()
+    session_key = store.get("api_key", "").strip()
+    session_model = store.get("model", "").strip()
+    server_key = get_server_api_key()
+
+    api_key = session_key or server_key
+    is_gemini_key = api_key.startswith("AIza") or (
+        not session_key and bool(os.getenv("GEMINI_API_KEY"))
+    )
+
+    default_model = os.getenv("LLM_MODEL") or (
+        "gemini-4-hydrogen" if is_gemini_key else "gpt-4o-mini"
+    )
+    model = session_model or default_model
+
+    if session_key:
+        base_url = GEMINI_BASE_URL if (is_gemini_key or model.startswith("gemini-")) else None
+    else:
+        base_url = os.getenv("OPENAI_BASE_URL") or os.getenv("AZURE_OPENAI_ENDPOINT")
+        if not base_url and (is_gemini_key or model.startswith("gemini-")):
+            base_url = GEMINI_BASE_URL
+
+    return api_key, base_url, model
+
 
 def get_openai_client():
-    global _client
-    if _client is None:
-        from openai import OpenAI
-        api_key = os.getenv("OPENAI_API_KEY", "")
-        base_url = os.getenv("AZURE_OPENAI_ENDPOINT")
-        if base_url:
-            _client = OpenAI(
-                api_key=api_key,
-                base_url=base_url,
-            )
-        else:
-            _client = OpenAI(api_key=api_key)
-    return _client
-
-LLM_MODEL = os.getenv("LLM_MODEL", "gpt-4o-mini")
+    """Build an OpenAI-compatible client and return (client, model) for the current session."""
+    from openai import OpenAI
+    api_key, base_url, model = get_llm_config()
+    if base_url:
+        return OpenAI(api_key=api_key, base_url=base_url), model
+    return OpenAI(api_key=api_key), model
 
 # ── FAISS + Sentence-Transformers (lazy) ──────────────────────
 _embedder = None
@@ -97,7 +120,7 @@ def extract_text_from_pdf(filepath):
 
 def clean_text_with_llm(raw_text: str) -> str:
     """Use the LLM to fix OCR errors, normalize formatting, and anonymize."""
-    client = get_openai_client()
+    client, model = get_openai_client()
     prompt = (
         "You are an OCR post-processor for scanned student answer scripts.\n"
         "Given the raw OCR text below:\n"
@@ -110,7 +133,7 @@ def clean_text_with_llm(raw_text: str) -> str:
         "--- RAW OCR TEXT ---\n" + raw_text[:12000]
     )
     resp = client.chat.completions.create(
-        model=LLM_MODEL,
+        model=model,
         messages=[{"role": "user", "content": prompt}],
         temperature=0.1,
         max_tokens=4096,
@@ -145,7 +168,7 @@ def parse_questions(text: str) -> dict:
 
 def grade_answer(question_id, student_answer, ref_answer, rubric, max_marks):
     """Rubric-guided LLM evaluation. Returns {marks, feedback}."""
-    client = get_openai_client()
+    client, model = get_openai_client()
     prompt = (
         f"You are a strict but fair examiner.\n\n"
         f"**Question:** {question_id}\n"
@@ -161,7 +184,7 @@ def grade_answer(question_id, student_answer, ref_answer, rubric, max_marks):
         f'{{"marks": <number>, "feedback": "<one-line feedback>"}}'
     )
     resp = client.chat.completions.create(
-        model=LLM_MODEL,
+        model=model,
         messages=[{"role": "user", "content": prompt}],
         temperature=0.0,
         max_tokens=300,
@@ -213,22 +236,30 @@ def index():
 
 @app.route("/settings", methods=["GET", "POST"])
 def settings():
+    store = get_store()
     if request.method == "POST":
+        if request.form.get("clear_key") == "1":
+            store.pop("api_key", None)
+            flash("Custom session API key cleared.", "success")
+            return redirect(url_for("settings"))
+
         api_key = request.form.get("api_key", "").strip()
-        model = request.form.get("model", "gpt-4o-mini").strip()
+        model = request.form.get("model", "").strip()
         if api_key:
-            os.environ["OPENAI_API_KEY"] = api_key
-            global _client
-            _client = None  # force re-init
+            store["api_key"] = api_key
         if model:
-            os.environ["LLM_MODEL"] = model
-            global LLM_MODEL
-            LLM_MODEL = model
-        flash("Settings saved successfully!", "success")
+            store["model"] = model
+        flash("Settings saved for your session!", "success")
         return redirect(url_for("settings"))
-    return render_template("settings.html",
-                           api_key=os.getenv("OPENAI_API_KEY", ""),
-                           model=LLM_MODEL)
+
+    _, _, effective_model = get_llm_config()
+    server_key = get_server_api_key()
+    return render_template(
+        "settings.html",
+        server_configured=bool(server_key and server_key != "sk-your-key-here"),
+        has_session_key=bool(store.get("api_key")),
+        model=effective_model,
+    )
 
 
 @app.route("/references", methods=["GET", "POST"])
@@ -316,9 +347,9 @@ def api_clean():
     raw_text = store.get("raw_text", "")
     if not raw_text:
         return jsonify({"error": "No extracted text. Run extraction first."}), 400
-    api_key = os.getenv("OPENAI_API_KEY", "")
+    api_key, _, _ = get_llm_config()
     if not api_key or api_key == "sk-your-key-here":
-        return jsonify({"error": "Please set your OpenAI API key in Settings first."}), 400
+        return jsonify({"error": "Please set an API key in Settings or on the server first."}), 400
     try:
         cleaned = clean_text_with_llm(raw_text)
         store["cleaned_text"] = cleaned
@@ -348,12 +379,12 @@ def api_grade():
     store = get_store()
     answers = store.get("parsed_answers", {})
     refs = store.get("references", DEFAULT_REFERENCES)
-    api_key = os.getenv("OPENAI_API_KEY", "")
+    api_key, _, _ = get_llm_config()
 
     if not answers:
         return jsonify({"error": "No parsed answers. Run parsing first."}), 400
     if not api_key or api_key == "sk-your-key-here":
-        return jsonify({"error": "Please set your OpenAI API key in Settings."}), 400
+        return jsonify({"error": "Please set an API key in Settings or on the server."}), 400
 
     results = []
     total_marks = 0
