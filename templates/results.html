@@ -1,57 +1,65 @@
 {% extends "base.html" %}
 {% block title %}AIvaluate — Results{% endblock %}
 {% block content %}
-<h1>📊 Evaluation Results</h1>
-<p class="subtitle">Question-wise marks, FAISS similarity scores, and feedback.</p>
+<div class="page-header flex items-center justify-between flex-wrap gap-1">
+  <div>
+    <h1>Evaluation Results</h1>
+    <p class="page-subtitle">Question-by-question marks, FAISS similarity baseline, and examiner feedback.</p>
+  </div>
+  <div class="flex gap-1">
+    <a href="{{ url_for('references') }}" class="btn btn-secondary">Edit References</a>
+    <a href="{{ url_for('upload') }}" class="btn btn-primary">Evaluate Another</a>
+  </div>
+</div>
 
 {% if results %}
-<div class="card">
-  <table>
-    <thead>
-      <tr>
-        <th>Question</th>
-        <th>LLM Marks</th>
-        <th>FAISS Score</th>
-        <th>Feedback</th>
-        <th>Student Answer (preview)</th>
-      </tr>
-    </thead>
-    <tbody>
-      {% for r in results %}
-      <tr>
-        <td><strong>{{ r.question }}</strong></td>
-        <td>
-          {% if r.marks is number %}
-            {% set pct = r.marks / r.max_marks if r.max_marks > 0 else 0 %}
-            <span class="score-badge {% if pct >= 0.7 %}score-high{% elif pct >= 0.4 %}score-mid{% else %}score-low{% endif %}">
-              {{ r.marks }} / {{ r.max_marks }}
-            </span>
-          {% else %}
-            {{ r.marks }}
-          {% endif %}
-        </td>
-        <td>
-          {% if r.faiss_score is number %}
-            {{ r.faiss_score }} / {{ r.max_marks }}
-          {% else %}
-            {{ r.faiss_score }}
-          {% endif %}
-        </td>
-        <td>{{ r.feedback }}</td>
-        <td class="text-dim" style="max-width:250px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{{ r.student_answer_preview }}</td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
+<div class="card" style="padding: 0; overflow: hidden;">
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Question</th>
+          <th>LLM Marks</th>
+          <th>FAISS Score</th>
+          <th>Feedback</th>
+          <th>Answer Preview</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for r in results %}
+        <tr>
+          <td><strong>{{ r.question }}</strong></td>
+          <td>
+            {% if r.marks is number %}
+              {% set pct = r.marks / r.max_marks if r.max_marks > 0 else 0 %}
+              <span class="score-badge {% if pct >= 0.7 %}score-high{% elif pct >= 0.4 %}score-mid{% else %}score-low{% endif %}">
+                {{ r.marks }} / {{ r.max_marks }}
+              </span>
+            {% else %}
+              <span class="score-badge">{{ r.marks }}</span>
+            {% endif %}
+          </td>
+          <td class="font-mono text-sm">
+            {% if r.faiss_score is number %}
+              {{ r.faiss_score }} / {{ r.max_marks }}
+            {% else %}
+              {{ r.faiss_score }}
+            {% endif %}
+          </td>
+          <td>{{ r.feedback }}</td>
+          <td class="text-secondary text-sm" style="max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
+            {{ r.student_answer_preview }}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
 </div>
 {% else %}
-<div class="card" style="text-align:center; padding:3rem;">
-  <p class="text-dim">No results yet. <a href="{{ url_for('upload') }}" style="color:var(--accent-light)">Upload a PDF</a> and run the pipeline.</p>
+<div class="card" style="text-align: center; padding: 3rem 1.5rem;">
+  <p class="text-secondary mb-2">No evaluation results yet for this session.</p>
+  <a href="{{ url_for('upload') }}" class="btn btn-primary">Upload an Answer Script</a>
 </div>
 {% endif %}
-
-<div class="flex gap-1 mt-2">
-  <a href="{{ url_for('upload') }}" class="btn btn-primary">📤 Evaluate Another</a>
-  <a href="{{ url_for('references') }}" class="btn btn-secondary">📚 Edit References</a>
-</div>
 {% endblock %}
