@@ -1,53 +1,50 @@
 {% extends "base.html" %}
 {% block title %}AIvaluate — Results{% endblock %}
 {% block content %}
-<div class="page-header flex items-center justify-between flex-wrap gap-1">
+
+<div class="row-between" style="margin-bottom:1.5rem;">
   <div>
-    <h1>Evaluation Results</h1>
-    <p class="page-subtitle">Question-by-question marks, FAISS similarity baseline, and examiner feedback.</p>
+    <h1 style="font-size:1.3rem;font-weight:680;letter-spacing:-.03em;margin-bottom:3px;">Evaluation Results</h1>
+    <p class="text-sm text-mid">Question-by-question marks, FAISS similarity, and examiner feedback.</p>
   </div>
-  <div class="flex gap-1">
-    <a href="{{ url_for('references') }}" class="btn btn-secondary">Edit References</a>
-    <a href="{{ url_for('upload') }}" class="btn btn-primary">Evaluate Another</a>
+  <div class="row">
+    <a href="{{ url_for('references') }}" class="btn btn-secondary btn-sm">Edit References</a>
+    <a href="{{ url_for('upload') }}" class="btn btn-primary btn-sm">Evaluate Another</a>
   </div>
 </div>
 
 {% if results %}
-<div class="card" style="padding: 0; overflow: hidden;">
-  <div class="table-wrap">
+<div class="card-flat reveal" style="padding:0;overflow:hidden;">
+  <div class="tbl-wrap">
     <table>
       <thead>
         <tr>
           <th>Question</th>
           <th>LLM Marks</th>
-          <th>FAISS Score</th>
+          <th>FAISS</th>
           <th>Feedback</th>
           <th>Answer Preview</th>
         </tr>
       </thead>
       <tbody>
         {% for r in results %}
-        <tr>
+        <tr style="animation: fadeUp .4s cubic-bezier(0.16,1,0.3,1) {{ loop.index0 * 55 }}ms both">
           <td><strong>{{ r.question }}</strong></td>
           <td>
             {% if r.marks is number %}
               {% set pct = r.marks / r.max_marks if r.max_marks > 0 else 0 %}
-              <span class="score-badge {% if pct >= 0.7 %}score-high{% elif pct >= 0.4 %}score-mid{% else %}score-low{% endif %}">
+              <span class="badge {% if pct >= 0.7 %}badge-green{% elif pct >= 0.4 %}badge-amber{% else %}badge-red{% endif %}">
                 {{ r.marks }} / {{ r.max_marks }}
               </span>
             {% else %}
-              <span class="score-badge">{{ r.marks }}</span>
+              <span class="badge">{{ r.marks }}</span>
             {% endif %}
           </td>
-          <td class="font-mono text-sm">
-            {% if r.faiss_score is number %}
-              {{ r.faiss_score }} / {{ r.max_marks }}
-            {% else %}
-              {{ r.faiss_score }}
-            {% endif %}
+          <td class="font-mono text-sm text-mid">
+            {% if r.faiss_score is number %}{{ r.faiss_score }} / {{ r.max_marks }}{% else %}{{ r.faiss_score }}{% endif %}
           </td>
-          <td>{{ r.feedback }}</td>
-          <td class="text-secondary text-sm" style="max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
+          <td class="text-mid text-sm">{{ r.feedback }}</td>
+          <td class="text-mid text-sm" style="max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
             {{ r.student_answer_preview }}
           </td>
         </tr>
@@ -57,9 +54,10 @@
   </div>
 </div>
 {% else %}
-<div class="card" style="text-align: center; padding: 3rem 1.5rem;">
-  <p class="text-secondary mb-2">No evaluation results yet for this session.</p>
+<div class="card text-center reveal" style="padding:3.5rem 1.5rem;">
+  <p class="text-mid mb" style="margin-bottom:1rem;">No evaluation results yet for this session.</p>
   <a href="{{ url_for('upload') }}" class="btn btn-primary">Upload an Answer Script</a>
 </div>
 {% endif %}
+
 {% endblock %}

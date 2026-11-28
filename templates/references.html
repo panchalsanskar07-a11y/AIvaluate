@@ -1,32 +1,51 @@
 {% extends "base.html" %}
 {% block title %}AIvaluate — Reference Answers{% endblock %}
+{% block head %}
+<style>
+  .q-block {
+    animation: qIn var(--t3) var(--spring) both;
+    will-change: transform, opacity;
+  }
+  @keyframes qIn {
+    from { opacity:0; transform: translateY(10px) scale(.98); }
+    to   { opacity:1; transform: translateY(0)    scale(1); }
+  }
+  /* Remove button — only appears on hover of card */
+  .q-block .btn-danger {
+    opacity: 0.4;
+    transition: opacity var(--t0) var(--out), transform var(--t1) var(--spring);
+  }
+  .q-block:hover .btn-danger { opacity: 1; }
+</style>
+{% endblock %}
+
 {% block content %}
-<div class="page-header">
-  <h1>Reference Answers & Rubrics</h1>
-  <p class="page-subtitle">Define the model answers, marking criteria, and maximum marks for each question.</p>
+<div class="page-head reveal">
+  <h1>Reference Answers &amp; Rubrics</h1>
+  <p>Define model answers, marking criteria, and maximum marks for each question.</p>
 </div>
 
 <form method="POST" id="ref-form">
-  <div id="questions-container">
+  <div id="qcont">
     {% for q_id, ref in references.items() %}
-    <div class="question-block card">
-      <div class="flex justify-between items-center mb-2">
-        <h2>{{ q_id }}</h2>
-        <button type="button" class="btn btn-danger btn-sm" onclick="this.closest('.question-block').remove()">Remove</button>
+    <div class="card q-block">
+      <div class="row-between mb">
+        <h2 style="font-size:.85rem;color:var(--ink-4);font-family:'JetBrains Mono',monospace;font-weight:500;">{{ q_id }}</h2>
+        <button type="button" class="btn btn-danger btn-sm" onclick="removeBlock(this)">Remove</button>
       </div>
       <input type="hidden" name="q_id" value="{{ q_id }}">
       <label>Reference Answer</label>
-      <textarea name="ref_answer" rows="3" placeholder="Enter the model / ideal answer...">{{ ref.ref_answer }}</textarea>
+      <textarea name="ref_answer" rows="3" placeholder="Enter the ideal model answer…">{{ ref.ref_answer }}</textarea>
       <label>Marking Rubric</label>
-      <textarea name="rubric" rows="2" placeholder="e.g. Full marks for covering X, Y, Z; half marks for partial explanation...">{{ ref.rubric }}</textarea>
+      <textarea name="rubric" rows="2" placeholder="e.g. Full marks for X, Y, Z; partial for…">{{ ref.rubric }}</textarea>
       <label>Maximum Marks</label>
-      <input type="number" name="max_marks" value="{{ ref.max_marks }}" min="0" step="0.5" style="max-width: 140px; margin-bottom: 0;">
+      <input type="number" name="max_marks" value="{{ ref.max_marks }}" min="0" step="0.5" style="max-width:120px;margin-bottom:0;">
     </div>
     {% endfor %}
   </div>
 
-  <div class="flex items-center justify-between flex-wrap gap-1 mt-2">
-    <button type="button" class="btn btn-secondary" onclick="addQuestion()">+ Add Question</button>
+  <div class="row-between mt">
+    <button type="button" class="btn btn-secondary" onclick="addQ()">+ Add Question</button>
     <button type="submit" class="btn btn-primary">Save References</button>
   </div>
 </form>
@@ -34,26 +53,36 @@
 
 {% block scripts %}
 <script>
-let qCount = document.querySelectorAll('.question-block').length;
+let n = document.querySelectorAll('.q-block').length;
 
-function addQuestion() {
-  qCount++;
-  const id = 'Q' + qCount;
-  const html = `
-    <div class="question-block card">
-      <div class="flex justify-between items-center mb-2">
-        <h2>${id}</h2>
-        <button type="button" class="btn btn-danger btn-sm" onclick="this.closest('.question-block').remove()">Remove</button>
-      </div>
-      <input type="hidden" name="q_id" value="${id}">
-      <label>Reference Answer</label>
-      <textarea name="ref_answer" rows="3" placeholder="Enter the model / ideal answer..."></textarea>
-      <label>Marking Rubric</label>
-      <textarea name="rubric" rows="2" placeholder="e.g. Full marks for covering X, Y, Z; half marks for partial explanation..."></textarea>
-      <label>Maximum Marks</label>
-      <input type="number" name="max_marks" value="10" min="0" step="0.5" style="max-width: 140px; margin-bottom: 0;">
-    </div>`;
-  document.getElementById('questions-container').insertAdjacentHTML('beforeend', html);
+function removeBlock(btn) {
+  const block = btn.closest('.q-block');
+  block.style.transition = 'opacity .2s ease, transform .2s ease';
+  block.style.opacity = '0';
+  block.style.transform = 'scale(.97) translateY(-4px)';
+  setTimeout(() => block.remove(), 220);
+}
+
+function addQ() {
+  n++;
+  const id = 'Q' + n;
+  const div = document.createElement('div');
+  div.className = 'card q-block';
+  div.innerHTML = `
+    <div class="row-between mb">
+      <h2 style="font-size:.85rem;color:var(--ink-4);font-family:'JetBrains Mono',monospace;font-weight:500;">${id}</h2>
+      <button type="button" class="btn btn-danger btn-sm" onclick="removeBlock(this)">Remove</button>
+    </div>
+    <input type="hidden" name="q_id" value="${id}">
+    <label>Reference Answer</label>
+    <textarea name="ref_answer" rows="3" placeholder="Enter the ideal model answer…"></textarea>
+    <label>Marking Rubric</label>
+    <textarea name="rubric" rows="2" placeholder="e.g. Full marks for X, Y, Z; partial for…"></textarea>
+    <label>Maximum Marks</label>
+    <input type="number" name="max_marks" value="10" min="0" step="0.5" style="max-width:120px;margin-bottom:0;">
+  `;
+  document.getElementById('qcont').appendChild(div);
+  setTimeout(() => div.scrollIntoView({ behavior:'smooth', block:'nearest' }), 60);
 }
 </script>
 {% endblock %}
