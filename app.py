@@ -306,9 +306,25 @@ def upload():
         file.save(filepath)
 
         store = get_store()
-        store["last_upload"] = filepath
         store["last_filename"] = filename
-        flash(f"Uploaded '{filename}' successfully!", "success")
+
+        # Extract text immediately and cache it in memory so the file is not
+        # needed later — avoids "file removed" errors on ephemeral hosts.
+        try:
+            raw_text = extract_text_from_pdf(filepath)
+            store["raw_text_cached"] = raw_text        # pre-cached for /api/extract
+            store["raw_text"] = None                   # will be set again by extract step
+        except Exception:
+            store["raw_text_cached"] = None
+        finally:
+            # Always clean up the temp file — we have the text in memory
+            try:
+                os.remove(filepath)
+            except OSError:
+                pass
+
+        store["last_upload"] = "__cached__"            # sentinel: file is gone, use cache
+        flash(f"'{filename}' uploaded successfully!", "success")
         return redirect(url_for("process"))
     return render_template("upload.html")
 
@@ -316,9 +332,10 @@ def upload():
 @app.route("/process")
 def process():
     store = get_store()
-    filepath = store.get("last_upload")
+    last_upload = store.get("last_upload")
     filename = store.get("last_filename", "unknown")
-    if not filepath or not os.path.exists(filepath):
+    # Allow through if file is cached in memory (sentinel value) or file still exists on disk
+    if not last_upload or (last_upload != "__cached__" and not os.path.exists(last_upload)):
         flash("No file to process. Please upload a PDF first.", "error")
         return redirect(url_for("upload"))
     return render_template("process.html", filename=filename)
@@ -328,11 +345,19 @@ def process():
 def api_extract():
     """Step 1: Extract text from PDF via PyMuPDF OCR."""
     store = get_store()
-    filepath = store.get("last_upload")
-    if not filepath:
+    last_upload = store.get("last_upload")
+    if not last_upload:
         return jsonify({"error": "No file uploaded"}), 400
+
     try:
-        raw_text = extract_text_from_pdf(filepath)
+        # Use pre-cached text if the file was already extracted at upload time
+        if last_upload == "__cached__" and store.get("raw_text_cached") is not None:
+            raw_text = store["raw_text_cached"]
+        elif last_upload != "__cached__" and os.path.exists(last_upload):
+            raw_text = extract_text_from_pdf(last_upload)
+        else:
+            return jsonify({"error": "Uploaded file is no longer available. Please upload the PDF again."}), 400
+
         store["raw_text"] = raw_text
         return jsonify({"status": "ok", "raw_text": raw_text[:5000],
                         "total_chars": len(raw_text)})
