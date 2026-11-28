@@ -24,20 +24,51 @@ app = Flask(__name__)
 app.secret_key = os.getenv("FLASK_SECRET_KEY", "dev-fallback-key")
 app.config["UPLOAD_FOLDER"] = os.path.join(app.root_path, "uploads")
 app.config["MAX_CONTENT_LENGTH"] = 50 * 1024 * 1024  # 50 MB
+# Mobile-safe cookie settings — required for Safari ITP and HTTPS hosts
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+app.config["SESSION_COOKIE_SECURE"] = os.getenv("FLASK_ENV") != "development"
+app.config["SESSION_COOKIE_HTTPONLY"] = True
 os.makedirs(app.config["UPLOAD_FOLDER"], exist_ok=True)
 
-# ── Server-side data store (avoids cookie size limits) ────────
-_store = {}  # sid -> dict
+# ── Persistent session store backed by /tmp files ─────────────
+# Using /tmp (not in-memory dict) means data survives across fetch()
+# calls even on mobile browsers that restrict cookies — we fall back
+# to a URL-safe sid stored in a regular cookie.
+_TMP_STORE = os.path.join(os.getenv("TEMP", os.getenv("TMP", "/tmp")), "aiv_sessions") if os.name == "nt" else "/tmp/aiv_sessions"
+os.makedirs(_TMP_STORE, exist_ok=True)
+
+
+def _store_path(sid: str) -> str:
+    # Sanitise sid to only allow hex chars so it's safe as a filename
+    safe = re.sub(r"[^0-9a-f]", "", sid)[:64]
+    return os.path.join(_TMP_STORE, f"{safe}.json")
+
 
 def get_store():
-    """Get the per-session server-side data dict."""
+    """Return (and lazily create) the JSON-backed session store for this request."""
     sid = session.get("sid")
     if not sid:
         sid = uuid.uuid4().hex
         session["sid"] = sid
-    if sid not in _store:
-        _store[sid] = {}
-    return _store[sid]
+        session.modified = True
+    path = _store_path(sid)
+    if os.path.exists(path):
+        try:
+            with open(path) as f:
+                return json.load(f)
+        except Exception:
+            pass
+    return {}
+
+
+def save_store(store: dict):
+    """Persist the session store dict back to /tmp."""
+    sid = session.get("sid")
+    if not sid:
+        return
+    path = _store_path(sid)
+    with open(path, "w") as f:
+        json.dump(store, f)
 
 ALLOWED_EXTENSIONS = {"pdf"}
 
@@ -240,6 +271,7 @@ def settings():
     if request.method == "POST":
         if request.form.get("clear_key") == "1":
             store.pop("api_key", None)
+            save_store(store)
             flash("Custom session API key cleared.", "success")
             return redirect(url_for("settings"))
 
@@ -249,6 +281,7 @@ def settings():
             store["api_key"] = api_key
         if model:
             store["model"] = model
+        save_store(store)
         flash("Settings saved for your session!", "success")
         return redirect(url_for("settings"))
 
@@ -281,6 +314,7 @@ def references():
                     "max_marks": float(max_marks_list[i]) if i < len(max_marks_list) and max_marks_list[i] else 10,
                 }
         store["references"] = new_refs
+        save_store(store)
         flash(f"Saved {len(new_refs)} reference answer(s).", "success")
         return redirect(url_for("references"))
     return render_template("references.html", references=refs)
@@ -308,22 +342,22 @@ def upload():
         store = get_store()
         store["last_filename"] = filename
 
-        # Extract text immediately and cache it in memory so the file is not
-        # needed later — avoids "file removed" errors on ephemeral hosts.
+        # Extract text immediately and cache it to /tmp-backed store so the file
+        # is not needed later — avoids "file removed" errors on ephemeral hosts.
         try:
             raw_text = extract_text_from_pdf(filepath)
-            store["raw_text_cached"] = raw_text        # pre-cached for /api/extract
-            store["raw_text"] = None                   # will be set again by extract step
+            store["raw_text_cached"] = raw_text
+            store["raw_text"] = None
         except Exception:
             store["raw_text_cached"] = None
         finally:
-            # Always clean up the temp file — we have the text in memory
             try:
                 os.remove(filepath)
             except OSError:
                 pass
 
-        store["last_upload"] = "__cached__"            # sentinel: file is gone, use cache
+        store["last_upload"] = "__cached__"
+        save_store(store)
         flash(f"'{filename}' uploaded successfully!", "success")
         return redirect(url_for("process"))
     return render_template("upload.html")
@@ -359,6 +393,7 @@ def api_extract():
             return jsonify({"error": "Uploaded file is no longer available. Please upload the PDF again."}), 400
 
         store["raw_text"] = raw_text
+        save_store(store)
         return jsonify({"status": "ok", "raw_text": raw_text[:5000],
                         "total_chars": len(raw_text)})
     except Exception as e:
@@ -378,6 +413,7 @@ def api_clean():
     try:
         cleaned = clean_text_with_llm(raw_text)
         store["cleaned_text"] = cleaned
+        save_store(store)
         return jsonify({"status": "ok", "cleaned_text": cleaned})
     except Exception as e:
         return jsonify({"error": str(e)}), 500
@@ -393,6 +429,7 @@ def api_parse():
     try:
         answers = parse_questions(cleaned)
         store["parsed_answers"] = answers
+        save_store(store)
         return jsonify({"status": "ok", "answers": answers})
     except Exception as e:
         return jsonify({"error": str(e)}), 500
@@ -461,6 +498,7 @@ def api_grade():
         })
 
     store["results"] = results
+    save_store(store)
     return jsonify({
         "status": "ok",
         "results": results,
