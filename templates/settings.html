@@ -9,42 +9,42 @@
 <div class="card">
   {% if server_configured %}
     <div class="alert alert-success">
-      A server API key is active — you can grade scripts without entering a key here.
-      {% if has_session_key %}
-        Currently using your custom session key.
+      A server API key is active ({{ model }}) — you can grade scripts without entering a key here.
+      {% if has_session_override %}
+        Currently using a custom session override.
       {% endif %}
     </div>
-  {% elif has_session_key %}
+  {% elif has_session_override %}
     <div class="alert alert-success">
-      A custom API key is active for your current browser session.
+      Custom settings are active for your current browser session.
     </div>
   {% endif %}
 
   <form method="POST">
-    <label for="api_key">API Key {% if server_configured or has_session_key %}(optional override){% endif %}</label>
+    <label for="api_key">API Key {% if server_configured or has_session_override %}(optional override){% endif %}</label>
     <input type="password" id="api_key" name="api_key"
            value=""
-           placeholder="{% if has_session_key %}Session key active (paste a new key to replace){% elif server_configured %}Using server key (paste yours to override){% else %}sk-... or AIza...{% endif %}"
+           placeholder="{% if has_session_override %}Session override active (paste a new key to replace){% elif server_configured %}Using server key (paste yours to override){% else %}gsk_..., AIza..., or sk-...{% endif %}"
            autocomplete="off" />
 
     <label for="model">Model</label>
     <select id="model" name="model">
+      <option value="llama-3.3-70b-versatile" {% if model == 'llama-3.3-70b-versatile' %}selected{% endif %}>llama-3.3-70b-versatile (Groq — high quality)</option>
+      <option value="llama-3.1-8b-instant" {% if model == 'llama-3.1-8b-instant' %}selected{% endif %}>llama-3.1-8b-instant (Groq — fastest, highest limit)</option>
       <option value="gemini-4-hydrogen" {% if model == 'gemini-4-hydrogen' %}selected{% endif %}>gemini-4-hydrogen (Google Gemini)</option>
       <option value="gemini-3.8-flash" {% if model == 'gemini-3.8-flash' %}selected{% endif %}>gemini-3.8-flash (Google Gemini)</option>
       <option value="gpt-4o-mini" {% if model == 'gpt-4o-mini' %}selected{% endif %}>gpt-4o-mini (OpenAI)</option>
       <option value="gpt-4o" {% if model == 'gpt-4o' %}selected{% endif %}>gpt-4o (OpenAI)</option>
-      <option value="gpt-4-turbo" {% if model == 'gpt-4-turbo' %}selected{% endif %}>gpt-4-turbo (OpenAI)</option>
-      <option value="gpt-3.5-turbo" {% if model == 'gpt-3.5-turbo' %}selected{% endif %}>gpt-3.5-turbo (OpenAI)</option>
     </select>
 
     <div class="alert alert-info">
-      Keys are kept per-session and never stored in browser HTML. Get a free Gemini key at <a href="https://aistudio.google.com/apikey" target="_blank">aistudio.google.com/apikey</a> or an OpenAI key at <a href="https://platform.openai.com/api-keys" target="_blank">platform.openai.com</a>.
+      Keys are kept per-session and never stored in browser HTML. Get a free key from <a href="https://console.groq.com/keys" target="_blank">Groq</a> or <a href="https://aistudio.google.com/apikey" target="_blank">Google AI Studio</a>.
     </div>
 
     <div class="flex items-center gap-1 flex-wrap">
       <button type="submit" class="btn btn-primary">Save Settings</button>
-      {% if has_session_key %}
-        <button type="submit" name="clear_key" value="1" class="btn btn-secondary">Clear Session Key</button>
+      {% if has_session_override %}
+        <button type="submit" name="clear_key" value="1" class="btn btn-secondary">Reset to Server Default</button>
       {% endif %}
     </div>
   </form>

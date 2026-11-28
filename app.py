@@ -73,10 +73,11 @@ def save_store(store: dict):
 ALLOWED_EXTENSIONS = {"pdf"}
 
 GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
+GROQ_BASE_URL = "https://api.groq.com/openai/v1"
 
 
 def get_server_api_key() -> str:
-    """Return the server-configured API key (OpenAI or Gemini), if any."""
+    """Return the server-configured API key (OpenAI, Groq, or Gemini), if any."""
     return (os.getenv("OPENAI_API_KEY") or os.getenv("GEMINI_API_KEY") or "").strip()
 
 
@@ -91,18 +92,29 @@ def get_llm_config():
     is_gemini_key = api_key.startswith("AIza") or (
         not session_key and bool(os.getenv("GEMINI_API_KEY"))
     )
+    is_groq_key = api_key.startswith("gsk_")
 
     default_model = os.getenv("LLM_MODEL") or (
-        "gemini-4-hydrogen" if is_gemini_key else "gpt-4o-mini"
+        "gemini-4-hydrogen" if is_gemini_key
+        else "llama-3.3-70b-versatile" if is_groq_key
+        else "gpt-4o-mini"
     )
     model = session_model or default_model
 
     if session_key:
-        base_url = GEMINI_BASE_URL if (is_gemini_key or model.startswith("gemini-")) else None
+        if is_gemini_key or model.startswith("gemini-"):
+            base_url = GEMINI_BASE_URL
+        elif is_groq_key or model.startswith("llama-"):
+            base_url = GROQ_BASE_URL
+        else:
+            base_url = None
     else:
         base_url = os.getenv("OPENAI_BASE_URL") or os.getenv("AZURE_OPENAI_ENDPOINT")
-        if not base_url and (is_gemini_key or model.startswith("gemini-")):
-            base_url = GEMINI_BASE_URL
+        if not base_url:
+            if is_gemini_key or model.startswith("gemini-"):
+                base_url = GEMINI_BASE_URL
+            elif is_groq_key or model.startswith("llama-"):
+                base_url = GROQ_BASE_URL
 
     return api_key, base_url, model
 
@@ -271,8 +283,9 @@ def settings():
     if request.method == "POST":
         if request.form.get("clear_key") == "1":
             store.pop("api_key", None)
+            store.pop("model", None)
             save_store(store)
-            flash("Custom session API key cleared.", "success")
+            flash("Reset to server default settings.", "success")
             return redirect(url_for("settings"))
 
         api_key = request.form.get("api_key", "").strip()
@@ -290,7 +303,7 @@ def settings():
     return render_template(
         "settings.html",
         server_configured=bool(server_key and server_key != "sk-your-key-here"),
-        has_session_key=bool(store.get("api_key")),
+        has_session_override=bool(store.get("api_key") or store.get("model")),
         model=effective_model,
     )
 
