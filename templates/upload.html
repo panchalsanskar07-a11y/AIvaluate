@@ -1,16 +1,48 @@
 {% extends "base.html" %}
 {% block title %}AIvaluate — Upload Script{% endblock %}
+{% block head %}
+<style>
+  /* Upload icon float animation when idle */
+  @keyframes floatIcon {
+    0%, 100% { transform: translateY(0); }
+    50%       { transform: translateY(-5px); }
+  }
+  .upload-idle .upload-icon {
+    animation: floatIcon 2.8s ease-in-out infinite;
+    will-change: transform;
+  }
+
+  /* Dashed border march animation on drag */
+  @keyframes dashMarch {
+    to { stroke-dashoffset: -20; }
+  }
+
+  /* File chosen badge — count-up feel */
+  #file-name { animation: popIn var(--dur-base) var(--spring) both; }
+
+  /* Submit button glow when ready */
+  #upload-btn:not([disabled]) {
+    animation: btnReady 0.4s cubic-bezier(0.34,1.56,0.64,1) both;
+  }
+  @keyframes btnReady {
+    from { transform: scale(0.94); opacity: 0.6; }
+    to   { transform: scale(1);    opacity: 1; }
+  }
+
+  .info-card { animation: fadeSlideIn var(--dur-slow) var(--ease-out) 0.3s both; }
+</style>
+{% endblock %}
 {% block content %}
-<div class="page-header">
+<div class="page-header reveal">
   <h1>Upload Answer Script</h1>
   <p class="page-subtitle">Select a student answer-script PDF to run through the evaluation pipeline.</p>
 </div>
 
-<div class="card">
+<div class="card reveal">
   <form method="POST" enctype="multipart/form-data" id="upload-form">
-    <div class="upload-area" id="dropzone" onclick="document.getElementById('file-input').click()">
+    <div class="upload-area upload-idle" id="dropzone" onclick="document.getElementById('file-input').click()">
       <div class="upload-icon">
-        <svg width="20" height="20" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75">
+        <svg width="22" height="22" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75">
           <path stroke-linecap="round" stroke-linejoin="round" d="M12 16V4m0 0l-4 4m4-4l4 4M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2"/>
         </svg>
       </div>
@@ -22,13 +54,13 @@
 
     <div class="flex items-center justify-between flex-wrap gap-1 mt-2">
       <a href="{{ url_for('references') }}" class="btn btn-secondary">Edit Reference Rubrics</a>
-      <button type="submit" class="btn btn-primary" id="upload-btn" disabled>Upload & Continue</button>
+      <button type="submit" class="btn btn-primary" id="upload-btn" disabled>Upload &amp; Continue</button>
     </div>
   </form>
 </div>
 
-<div class="alert alert-info">
-  Make sure your <a href="{{ url_for('references') }}">Reference Answers & Rubrics</a> are saved before grading.
+<div class="alert alert-info info-card">
+  Make sure your <a href="{{ url_for('references') }}">Reference Answers &amp; Rubrics</a> are saved before grading.
 </div>
 {% endblock %}
 
@@ -40,9 +72,13 @@ const fileName  = document.getElementById('file-name');
 const uploadBtn = document.getElementById('upload-btn');
 
 function setSelectedFile(name) {
-  fileName.textContent = name;
+  fileName.textContent = '📄 ' + name;
   fileName.classList.remove('hidden');
   uploadBtn.disabled = false;
+  dropzone.classList.remove('upload-idle');
+  /* Trigger re-animation */
+  uploadBtn.style.animation = 'none';
+  requestAnimationFrame(() => { uploadBtn.style.animation = ''; });
 }
 
 fileInput.addEventListener('change', () => {
@@ -52,8 +88,12 @@ fileInput.addEventListener('change', () => {
 dropzone.addEventListener('dragover', e => {
   e.preventDefault();
   dropzone.classList.add('dragging');
+  dropzone.classList.remove('upload-idle');
 });
-dropzone.addEventListener('dragleave', () => dropzone.classList.remove('dragging'));
+dropzone.addEventListener('dragleave', () => {
+  dropzone.classList.remove('dragging');
+  if (!fileInput.files.length) dropzone.classList.add('upload-idle');
+});
 dropzone.addEventListener('drop', e => {
   e.preventDefault();
   dropzone.classList.remove('dragging');

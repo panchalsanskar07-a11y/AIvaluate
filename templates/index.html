@@ -1,19 +1,102 @@
 {% extends "base.html" %}
 {% block title %}AIvaluate — Automated Answer Script Evaluation{% endblock %}
+{% block head %}
+<style>
+  /* Hero gradient shimmer */
+  .hero-card {
+    padding: 2.25rem 1.75rem 2rem;
+    position: relative;
+    overflow: hidden;
+  }
+  .hero-card::before {
+    content: '';
+    position: absolute;
+    top: -60%;
+    right: -20%;
+    width: 320px;
+    height: 320px;
+    border-radius: 50%;
+    background: radial-gradient(circle, rgba(29,78,216,.06) 0%, transparent 70%);
+    animation: heroOrb 8s ease-in-out infinite alternate;
+    will-change: transform;
+    pointer-events: none;
+  }
+  @keyframes heroOrb {
+    from { transform: translate(0, 0) scale(1); }
+    to   { transform: translate(-30px, 20px) scale(1.15); }
+  }
+
+  /* Typewriter cursor blink on h1 */
+  .hero-title {
+    font-size: 1.75rem !important;
+    margin-bottom: 0.5rem !important;
+    position: relative;
+  }
+
+  /* CTA buttons float in */
+  .hero-cta {
+    animation: ctaIn 0.6s cubic-bezier(0.16,1,0.3,1) 0.25s both;
+    will-change: transform, opacity;
+  }
+  @keyframes ctaIn {
+    from { opacity: 0; transform: translateY(8px); }
+    to   { opacity: 1; transform: translateY(0); }
+  }
+
+  /* Feature cards stagger */
+  .feature {
+    animation: featureIn 0.5s cubic-bezier(0.16,1,0.3,1) both;
+    will-change: transform, opacity;
+  }
+  .feature:nth-child(1) { animation-delay: 0.10s; }
+  .feature:nth-child(2) { animation-delay: 0.17s; }
+  .feature:nth-child(3) { animation-delay: 0.24s; }
+  .feature:nth-child(4) { animation-delay: 0.31s; }
+  @keyframes featureIn {
+    from { opacity: 0; transform: translateY(14px) scale(0.97); }
+    to   { opacity: 1; transform: translateY(0)   scale(1); }
+  }
+
+  /* Stepper on homepage – animated line fill */
+  .pipeline-steps { margin-bottom: 0.75rem; }
+  .step-item { cursor: default; }
+
+  /* Animated gradient text for section label */
+  .section-label-anim {
+    font-size: 0.72rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.065em;
+    margin-bottom: 0.65rem;
+    background: linear-gradient(90deg, #a1a1aa, #52525b, #a1a1aa);
+    background-size: 200% 100%;
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    background-clip: text;
+    animation: labelShimmer 3s linear infinite;
+    will-change: background-position;
+  }
+  @keyframes labelShimmer {
+    from { background-position: 200% 0; }
+    to   { background-position: -200% 0; }
+  }
+</style>
+{% endblock %}
 {% block content %}
-<div class="card" style="padding: 2rem 1.75rem;">
-  <div class="section-label">Answer Script Evaluation</div>
-  <h1 style="font-size: 1.75rem; margin-bottom: 0.5rem;">Grade descriptive answer scripts with rubrics and semantic benchmarks</h1>
+
+<div class="card hero-card reveal">
+  <div class="section-label-anim">Answer Script Evaluation</div>
+  <h1 class="hero-title">Grade descriptive answer scripts with rubrics and semantic benchmarks</h1>
   <p class="page-subtitle" style="max-width: 580px; margin-bottom: 1.35rem;">
     Upload a student PDF, clean and anonymize the extracted text, align answers to your marking rubric, and compare LLM scores against a FAISS similarity baseline.
   </p>
-  <div class="flex flex-wrap gap-1">
+  <div class="flex flex-wrap gap-1 hero-cta">
     <a href="{{ url_for('upload') }}" class="btn btn-primary btn-lg">Upload Answer Script</a>
     <a href="{{ url_for('references') }}" class="btn btn-secondary btn-lg">Configure Rubrics</a>
   </div>
 </div>
 
-<div class="section-label mt-3">Workflow</div>
+<div class="section-label mt-3" style="margin-top:1.5rem;">Workflow</div>
 <div class="features-grid">
   <div class="feature">
     <div class="feature-num">01 / EXTRACTION</div>
@@ -22,7 +105,7 @@
   </div>
   <div class="feature">
     <div class="feature-num">02 / NORMALIZATION</div>
-    <h3>Cleanup & Anonymization</h3>
+    <h3>Cleanup &amp; Anonymization</h3>
     <p>Fixes OCR spacing and spelling errors while redacting student names and roll numbers.</p>
   </div>
   <div class="feature">
@@ -37,9 +120,9 @@
   </div>
 </div>
 
-<div class="card mt-3">
+<div class="card mt-3 reveal">
   <div class="section-label">Pipeline Stages</div>
-  <div class="stepper stepper-5" style="margin-bottom: 0.75rem;">
+  <div class="stepper stepper-5 pipeline-steps">
     <div class="step-item"><div class="step-num">1</div><span>Upload</span></div>
     <div class="step-item"><div class="step-num">2</div><span>Extract</span></div>
     <div class="step-item"><div class="step-num">3</div><span>Clean</span></div>
@@ -48,4 +131,20 @@
   </div>
   <p class="text-sm text-secondary">Start by adding your reference answers and rubrics, then upload a PDF to run each stage individually or all at once.</p>
 </div>
+
+{% endblock %}
+{% block scripts %}
+<script>
+  /* Animate pipeline steps one-by-one on load */
+  const steps = document.querySelectorAll('.pipeline-steps .step-item');
+  steps.forEach((s, i) => {
+    s.style.opacity = '0';
+    s.style.transform = 'translateY(8px)';
+    s.style.transition = 'opacity 0.35s cubic-bezier(0.16,1,0.3,1), transform 0.35s cubic-bezier(0.16,1,0.3,1)';
+    setTimeout(() => {
+      s.style.opacity = '1';
+      s.style.transform = '';
+    }, 400 + i * 80);
+  });
+</script>
 {% endblock %}

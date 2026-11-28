@@ -1,5 +1,61 @@
 {% extends "base.html" %}
 {% block title %}AIvaluate — Processing{% endblock %}
+{% block head %}
+<style>
+  /* Card slide-in with cascade */
+  .pipeline-card {
+    will-change: transform, opacity;
+    transition:
+      opacity var(--dur-slow) var(--ease-out),
+      transform var(--dur-slow) var(--ease-out);
+  }
+  .pipeline-card.hidden {
+    display: block !important;      /* override hidden so transition works */
+    opacity: 0;
+    transform: translateY(10px);
+    pointer-events: none;
+    visibility: hidden;
+  }
+  .pipeline-card.visible {
+    opacity: 1;
+    transform: translateY(0);
+    pointer-events: auto;
+    visibility: visible;
+  }
+
+  /* Running shimmer on card border */
+  .pipeline-card.running {
+    border-color: transparent;
+    background-clip: padding-box;
+    animation: cardRunning 1.4s linear infinite;
+    will-change: box-shadow;
+  }
+  @keyframes cardRunning {
+    0%,100% { box-shadow: 0 0 0 1.5px rgba(24,24,27,.15); }
+    50%      { box-shadow: 0 0 0 1.5px rgba(24,24,27,.5), 0 4px 16px rgba(0,0,0,.07); }
+  }
+
+  /* Grade result rows fly in */
+  .grade-row {
+    animation: rowSlide 0.4s cubic-bezier(0.16,1,0.3,1) both;
+    will-change: transform, opacity;
+  }
+  @keyframes rowSlide {
+    from { opacity: 0; transform: translateX(-8px); }
+    to   { opacity: 1; transform: translateX(0); }
+  }
+
+  /* Total score pop */
+  .total-score-wrap {
+    animation: scorePop 0.5s cubic-bezier(0.34,1.56,0.64,1) 0.2s both;
+    will-change: transform, opacity;
+  }
+  @keyframes scorePop {
+    from { transform: scale(0.7); opacity: 0; }
+    to   { transform: scale(1);   opacity: 1; }
+  }
+</style>
+{% endblock %}
 {% block content %}
 <div class="page-header flex items-center justify-between flex-wrap gap-1">
   <div>
@@ -14,13 +70,13 @@
 
 <div class="stepper" id="stepper">
   <div class="step-item active" id="step-1"><div class="step-num">1</div><span>Extract Text</span></div>
-  <div class="step-item" id="step-2"><div class="step-num">2</div><span>Clean & Redact</span></div>
+  <div class="step-item" id="step-2"><div class="step-num">2</div><span>Clean &amp; Redact</span></div>
   <div class="step-item" id="step-3"><div class="step-num">3</div><span>Parse Questions</span></div>
   <div class="step-item" id="step-4"><div class="step-num">4</div><span>Grade Answers</span></div>
 </div>
 
 <!-- Step 1: Extract -->
-<div class="card" id="card-extract">
+<div class="card pipeline-card visible" id="card-extract">
   <div class="flex justify-between items-center gap-1">
     <div>
       <h2>1. Extract Text</h2>
@@ -29,28 +85,36 @@
     <button class="btn btn-primary btn-sm" id="btn-extract" onclick="runExtract()">Run Extraction</button>
   </div>
   <div id="extract-status" class="mt-2 hidden">
-    <div class="loading-row"><div class="spinner"></div><span>Extracting text from PDF...</span></div>
+    <div class="loading-row">
+      <div class="spinner"></div>
+      <div class="dots-loader"><span></span><span></span><span></span></div>
+      <span>Extracting text from PDF…</span>
+    </div>
   </div>
   <pre class="output-box mt-2 hidden" id="extract-output"></pre>
 </div>
 
 <!-- Step 2: Clean -->
-<div class="card hidden" id="card-clean">
+<div class="card pipeline-card hidden" id="card-clean">
   <div class="flex justify-between items-center gap-1">
     <div>
-      <h2>2. Clean & Anonymize</h2>
+      <h2>2. Clean &amp; Anonymize</h2>
       <p class="text-sm text-secondary">Normalize OCR formatting and redact student identifiers.</p>
     </div>
     <button class="btn btn-primary btn-sm" id="btn-clean" onclick="runClean()">Run Cleaning</button>
   </div>
   <div id="clean-status" class="mt-2 hidden">
-    <div class="loading-row"><div class="spinner"></div><span>Cleaning text with LLM...</span></div>
+    <div class="loading-row">
+      <div class="spinner"></div>
+      <div class="dots-loader"><span></span><span></span><span></span></div>
+      <span>Cleaning text with LLM…</span>
+    </div>
   </div>
   <pre class="output-box mt-2 hidden" id="clean-output"></pre>
 </div>
 
 <!-- Step 3: Parse -->
-<div class="card hidden" id="card-parse">
+<div class="card pipeline-card hidden" id="card-parse">
   <div class="flex justify-between items-center gap-1">
     <div>
       <h2>3. Parse Questions</h2>
@@ -59,22 +123,30 @@
     <button class="btn btn-primary btn-sm" id="btn-parse" onclick="runParse()">Parse Questions</button>
   </div>
   <div id="parse-status" class="mt-2 hidden">
-    <div class="loading-row"><div class="spinner"></div><span>Detecting question boundaries...</span></div>
+    <div class="loading-row">
+      <div class="spinner"></div>
+      <div class="dots-loader"><span></span><span></span><span></span></div>
+      <span>Detecting question boundaries…</span>
+    </div>
   </div>
   <pre class="output-box mt-2 hidden" id="parse-output"></pre>
 </div>
 
 <!-- Step 4: Grade -->
-<div class="card hidden" id="card-grade">
+<div class="card pipeline-card hidden" id="card-grade">
   <div class="flex justify-between items-center gap-1">
     <div>
-      <h2>4. Rubric Grading & FAISS</h2>
+      <h2>4. Rubric Grading &amp; FAISS</h2>
       <p class="text-sm text-secondary">Evaluate answers against reference rubrics and compute similarity scores.</p>
     </div>
     <button class="btn btn-primary btn-sm" id="btn-grade" onclick="runGrade()">Start Grading</button>
   </div>
   <div id="grade-status" class="mt-2 hidden">
-    <div class="loading-row"><div class="spinner"></div><span>Grading answers and computing FAISS scores...</span></div>
+    <div class="loading-row">
+      <div class="spinner"></div>
+      <div class="dots-loader"><span></span><span></span><span></span></div>
+      <span>Grading answers and computing FAISS scores…</span>
+    </div>
   </div>
   <div id="grade-output" class="mt-2 hidden"></div>
 </div>
@@ -82,6 +154,20 @@
 
 {% block scripts %}
 <script>
+/* Show card with animated transition */
+function showCard(id) {
+  const el = document.getElementById(id);
+  el.classList.remove('hidden');
+  /* force reflow so transition fires */
+  void el.offsetWidth;
+  el.classList.add('visible');
+  el.classList.remove('running');
+  setTimeout(() => el.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 60);
+}
+function setRunning(id, yes) {
+  document.getElementById(id).classList.toggle('running', yes);
+}
+
 function show(id) { document.getElementById(id).classList.remove('hidden'); }
 function hide(id) { document.getElementById(id).classList.add('hidden'); }
 
@@ -107,10 +193,12 @@ function escapeHtml(str) {
 
 async function runExtract() {
   show('extract-status'); hide('extract-output');
+  setRunning('card-extract', true);
   const btn = document.getElementById('btn-extract');
   btn.disabled = true;
   const data = await postJSON('/api/extract');
   hide('extract-status');
+  setRunning('card-extract', false);
   const out = document.getElementById('extract-output');
   if (data.error) {
     out.textContent = 'Error: ' + data.error;
@@ -120,17 +208,19 @@ async function runExtract() {
   }
   out.textContent = data.raw_text + '\n\n[Total: ' + data.total_chars + ' characters]';
   show('extract-output');
-  show('card-clean');
+  showCard('card-clean');
   setStep(2);
   return true;
 }
 
 async function runClean() {
   show('clean-status'); hide('clean-output');
+  setRunning('card-clean', true);
   const btn = document.getElementById('btn-clean');
   btn.disabled = true;
   const data = await postJSON('/api/clean');
   hide('clean-status');
+  setRunning('card-clean', false);
   const out = document.getElementById('clean-output');
   if (data.error) {
     out.textContent = 'Error: ' + data.error;
@@ -140,17 +230,19 @@ async function runClean() {
   }
   out.textContent = data.cleaned_text;
   show('clean-output');
-  show('card-parse');
+  showCard('card-parse');
   setStep(3);
   return true;
 }
 
 async function runParse() {
   show('parse-status'); hide('parse-output');
+  setRunning('card-parse', true);
   const btn = document.getElementById('btn-parse');
   btn.disabled = true;
   const data = await postJSON('/api/parse');
   hide('parse-status');
+  setRunning('card-parse', false);
   const out = document.getElementById('parse-output');
   if (data.error) {
     out.textContent = 'Error: ' + data.error;
@@ -164,17 +256,19 @@ async function runParse() {
   }
   out.textContent = s || 'No questions detected.';
   show('parse-output');
-  show('card-grade');
+  showCard('card-grade');
   setStep(4);
   return true;
 }
 
 async function runGrade() {
   show('grade-status'); hide('grade-output');
+  setRunning('card-grade', true);
   const btn = document.getElementById('btn-grade');
   btn.disabled = true;
   const data = await postJSON('/api/grade');
   hide('grade-status');
+  setRunning('card-grade', false);
   const out = document.getElementById('grade-output');
   if (data.error) {
     out.innerHTML = '<div class="alert alert-error">' + escapeHtml(data.error) + '</div>';
@@ -183,20 +277,20 @@ async function runGrade() {
     return false;
   }
   let html = '<div class="table-wrap"><table><thead><tr><th>Question</th><th>LLM Marks</th><th>FAISS Score</th><th>Feedback</th></tr></thead><tbody>';
-  for (const r of data.results) {
+  data.results.forEach((r, idx) => {
     const pct = (typeof r.marks === 'number' && r.max_marks > 0) ? (r.marks / r.max_marks) : -1;
     const cls = pct >= 0.7 ? 'score-high' : pct >= 0.4 ? 'score-mid' : pct >= 0 ? 'score-low' : '';
     const marksDisplay = typeof r.marks === 'number' ? r.marks + ' / ' + r.max_marks : r.marks;
     const faissDisplay = typeof r.faiss_score === 'number' ? r.faiss_score + ' / ' + r.max_marks : r.faiss_score;
-    html += `<tr>
+    html += `<tr class="grade-row" style="animation-delay:${idx * 60}ms">
       <td><strong>${escapeHtml(r.question)}</strong></td>
       <td><span class="score-badge ${cls}">${escapeHtml(marksDisplay)}</span></td>
       <td class="font-mono text-sm">${escapeHtml(faissDisplay)}</td>
       <td>${escapeHtml(r.feedback)}</td>
     </tr>`;
-  }
+  });
   html += '</tbody></table></div>';
-  html += `<div class="flex items-center justify-between mt-2" style="padding-top:0.75rem; border-top:1px solid var(--border);">
+  html += `<div class="flex items-center justify-between mt-2 total-score-wrap" style="padding-top:0.75rem; border-top:1px solid var(--border);">
     <a href="{{ url_for('results') }}" class="btn btn-secondary btn-sm">Open Full Results View</a>
     <div style="font-size:1rem;">Total: <span class="score-badge score-high">${escapeHtml(data.total_marks)} / ${escapeHtml(data.total_max)}</span></div>
   </div>`;
@@ -209,7 +303,7 @@ async function runGrade() {
 async function runAll() {
   const btn = document.getElementById('btn-run-all');
   btn.disabled = true;
-  btn.textContent = 'Running...';
+  btn.innerHTML = '<div class="spinner" style="border-top-color:#fff"></div> Running…';
   const ok1 = await runExtract();
   if (!ok1) { btn.disabled = false; btn.textContent = 'Retry Pipeline'; return; }
   const ok2 = await runClean();
@@ -217,7 +311,7 @@ async function runAll() {
   const ok3 = await runParse();
   if (!ok3) { btn.disabled = false; btn.textContent = 'Retry Pipeline'; return; }
   const ok4 = await runGrade();
-  btn.textContent = ok4 ? 'Completed' : 'Retry Pipeline';
+  btn.textContent = ok4 ? '✓ Completed' : 'Retry Pipeline';
   if (!ok4) btn.disabled = false;
 }
 </script>
