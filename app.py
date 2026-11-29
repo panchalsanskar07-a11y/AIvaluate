@@ -119,6 +119,15 @@ def get_llm_config():
     return api_key, base_url, model
 
 
+GEMINI_FALLBACK_MODELS = [
+    "gemini-4-neon",
+    "gemini-4-hydrogen",
+    "gemini-3.8-flash",
+    "gemini-3.6-flash",
+    "gemini-3.5-flash-lite",
+]
+
+
 def get_openai_client():
     """Build an OpenAI-compatible client and return (client, model) for the current session."""
     from openai import OpenAI
@@ -126,6 +135,44 @@ def get_openai_client():
     if base_url:
         return OpenAI(api_key=api_key, base_url=base_url), model
     return OpenAI(api_key=api_key), model
+
+
+def _is_retryable_model_error(err: Exception) -> bool:
+    """Return True if the error indicates rate limit, quota exhaustion, or unavailable model."""
+    status = getattr(err, "status_code", None)
+    if status in (429, 404):
+        return True
+    msg = str(err).lower()
+    return any(tok in msg for tok in (
+        "rate limit", "rate_limit", "resource_exhausted", "quota", "429",
+        "model_not_found", "does not exist", "not found", "exceeded",
+    ))
+
+
+def chat_completion_with_fallback(messages, temperature=0.0, max_tokens=1024):
+    """Call chat.completions.create, automatically falling back across Gemini free-tier models on quota/rate-limit errors."""
+    client, model = get_openai_client()
+    if model.startswith("gemini-"):
+        candidates = [model] + [m for m in GEMINI_FALLBACK_MODELS if m != model]
+    else:
+        candidates = [model]
+
+    last_err = None
+    for idx, candidate in enumerate(candidates):
+        try:
+            return client.chat.completions.create(
+                model=candidate,
+                messages=messages,
+                temperature=temperature,
+                max_tokens=max_tokens,
+            )
+        except Exception as err:
+            last_err = err
+            has_next = idx < len(candidates) - 1
+            if has_next and _is_retryable_model_error(err):
+                continue
+            raise
+    raise last_err
 
 # ── FAISS + Sentence-Transformers (lazy) ──────────────────────
 _embedder = None
@@ -163,7 +210,6 @@ def extract_text_from_pdf(filepath):
 
 def clean_text_with_llm(raw_text: str) -> str:
     """Use the LLM to fix OCR errors, normalize formatting, and anonymize."""
-    client, model = get_openai_client()
     prompt = (
         "You are an OCR post-processor for scanned student answer scripts.\n"
         "Given the raw OCR text below:\n"
@@ -175,8 +221,7 @@ def clean_text_with_llm(raw_text: str) -> str:
         "Return ONLY the cleaned text, nothing else.\n\n"
         "--- RAW OCR TEXT ---\n" + raw_text[:12000]
     )
-    resp = client.chat.completions.create(
-        model=model,
+    resp = chat_completion_with_fallback(
         messages=[{"role": "user", "content": prompt}],
         temperature=0.1,
         max_tokens=4096,
@@ -211,7 +256,6 @@ def parse_questions(text: str) -> dict:
 
 def grade_answer(question_id, student_answer, ref_answer, rubric, max_marks):
     """Rubric-guided LLM evaluation. Returns {marks, feedback}."""
-    client, model = get_openai_client()
     prompt = (
         f"You are a strict but fair examiner.\n\n"
         f"**Question:** {question_id}\n"
@@ -226,8 +270,7 @@ def grade_answer(question_id, student_answer, ref_answer, rubric, max_marks):
         f"Respond in this EXACT JSON format:\n"
         f'{{"marks": <number>, "feedback": "<one-line feedback>"}}'
     )
-    resp = client.chat.completions.create(
-        model=model,
+    resp = chat_completion_with_fallback(
         messages=[{"role": "user", "content": prompt}],
         temperature=0.0,
         max_tokens=300,
