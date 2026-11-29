@@ -159,31 +159,56 @@
     .nav-links {
       display: flex;
       align-items: center;
-      gap: 2px;
+      height: 100%;
+      gap: 4px;
     }
     .nav-links a {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      height: 100%;
       color: var(--ink-3);
       font-size: 0.84rem;
       font-weight: 500;
       text-decoration: none;
-      padding: 5px 10px;
-      border-radius: var(--r-sm);
-      will-change: background, color, transform;
+      padding: 0 12px;
+      will-change: color, transform;
       transition:
-        background var(--t0) var(--out),
         color var(--t0) var(--out),
         transform var(--t0) var(--out);
     }
+    .nav-links a::after {
+      content: '';
+      position: absolute;
+      left: 10px;
+      right: 10px;
+      bottom: 0;
+      height: 2px;
+      border-radius: 2px 2px 0 0;
+      background: var(--ink);
+      transform: scaleX(0);
+      transform-origin: center;
+      will-change: transform, opacity;
+      opacity: 0;
+      transition:
+        transform var(--t2) var(--out),
+        opacity var(--t1) var(--out);
+    }
     .nav-links a:hover {
-      background: var(--gray-100);
       color: var(--ink);
-      transform: translateY(-0.5px);
+    }
+    .nav-links a:hover::after {
+      transform: scaleX(0.5);
+      opacity: 0.25;
     }
     .nav-links a.active {
-      background: var(--ink);
-      color: #fff;
+      color: var(--ink);
+      font-weight: 600;
     }
-    .nav-links a.active:hover { transform: none; }
+    .nav-links a.active::after {
+      transform: scaleX(1);
+      opacity: 1;
+    }
 
     /* Mobile hamburger */
     .nav-toggle {
@@ -220,6 +245,7 @@
         display: none;
         position: absolute;
         top: 52px; left: 0; right: 0;
+        height: auto;
         flex-direction: column;
         align-items: stretch;
         gap: 2px;
@@ -239,7 +265,17 @@
         from { opacity:0; transform: scaleY(0.92) translateY(-6px); }
         to   { opacity:1; transform: scaleY(1)    translateY(0); }
       }
-      .nav-links a { padding: 9px 10px; border-radius: var(--r-sm); transform: none !important; }
+      .nav-links a {
+        height: auto;
+        padding: 9px 10px;
+        border-radius: var(--r-sm);
+        transform: none !important;
+      }
+      .nav-links a::after { display: none; }
+      .nav-links a.active {
+        background: var(--gray-100);
+        border-left: 2px solid var(--ink);
+      }
     }
 
     /* ════════════════════════════════════════════
