@@ -7,7 +7,7 @@ A hybrid AI system that uses:
   • FAISS + Sentence-Transformers for semantic-similarity benchmarking
 """
 
-import os, re, json, uuid, traceback
+import os, re, json, uuid, base64, traceback
 from pathlib import Path
 
 from flask import (
@@ -195,17 +195,70 @@ def allowed_file(filename):
     return "." in filename and filename.rsplit(".", 1)[1].lower() in ALLOWED_EXTENSIONS
 
 
+def ocr_pages_with_vision(image_pages: list) -> str:
+    """Transcribe handwritten or scanned PDF pages using Gemini Vision."""
+    api_key, _, _ = get_llm_config()
+    if not api_key or api_key == "sk-your-key-here" or not image_pages:
+        return ""
+
+    content = [{
+        "type": "text",
+        "text": (
+            "You are an expert OCR transcriber for handwritten and scanned student answer scripts.\n"
+            "Transcribe ALL text from the attached page image(s) accurately.\n"
+            "- Preserve question numbers (e.g. Q1, Q2, Q3) clearly.\n"
+            "- Keep the student's wording intact.\n"
+            "- Separate multiple pages with '--- PAGE BREAK ---'.\n"
+            "Return ONLY the transcribed text, nothing else."
+        ),
+    }]
+    for _, img_bytes in image_pages[:10]:
+        b64 = base64.b64encode(img_bytes).decode("ascii")
+        content.append({
+            "type": "image_url",
+            "image_url": {"url": f"data:image/jpeg;base64,{b64}"},
+        })
+
+    resp = chat_completion_with_fallback(
+        messages=[{"role": "user", "content": content}],
+        temperature=0.1,
+        max_tokens=4096,
+    )
+    return resp.choices[0].message.content.strip()
+
+
 def extract_text_from_pdf(filepath):
-    """Extract text page-by-page using PyMuPDF (replaces Azure Document Intelligence)."""
+    """Extract typed text via PyMuPDF and fall back to Vision OCR for handwritten/scanned pages."""
     import pymupdf
     doc = pymupdf.open(filepath)
-    pages = []
-    for page in doc:
+    digital_pages = []
+    scanned_pages = []
+
+    for idx, page in enumerate(doc):
         text = page.get_text()
-        if text.strip():
-            pages.append(text)
+        if len(text.strip()) >= 20:
+            digital_pages.append((idx, text))
+        else:
+            pix = page.get_pixmap(dpi=150)
+            scanned_pages.append((idx, pix.tobytes("jpeg")))
     doc.close()
-    return "\n\n--- PAGE BREAK ---\n\n".join(pages)
+
+    if not scanned_pages:
+        return "\n\n--- PAGE BREAK ---\n\n".join(t for _, t in digital_pages)
+
+    vision_text = ""
+    try:
+        vision_text = ocr_pages_with_vision(scanned_pages)
+    except Exception:
+        vision_text = ""
+
+    if not digital_pages:
+        return vision_text
+
+    combined = [t for _, t in digital_pages]
+    if vision_text:
+        combined.append(vision_text)
+    return "\n\n--- PAGE BREAK ---\n\n".join(combined)
 
 
 def clean_text_with_llm(raw_text: str) -> str:
