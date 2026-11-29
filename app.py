@@ -95,7 +95,7 @@ def get_llm_config():
     is_groq_key = api_key.startswith("gsk_")
 
     default_model = os.getenv("LLM_MODEL") or (
-        "gemini-4-hydrogen" if is_gemini_key
+        "gemini-4-neon" if is_gemini_key
         else "llama-3.3-70b-versatile" if is_groq_key
         else "gpt-4o-mini"
     )
