@@ -4,6 +4,13 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>{% block title %}AIvaluate{% endblock %}</title>
+  <script>
+    (function() {
+      var t = localStorage.getItem('aiv-theme');
+      if (!t && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) t = 'dark';
+      if (t === 'dark') document.documentElement.setAttribute('data-theme', 'dark');
+    })();
+  </script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -74,6 +81,117 @@
       --t3: 380ms;   /* ~46 frames  */
       --t4: 500ms;   /* ~60 frames  */
     }
+
+    /* ── Dark Mode Tokens ── */
+    :root[data-theme="dark"] {
+      --white:   #141417;
+      --bg:      #0a0a0c;
+      --surface: #141417;
+      --overlay: rgba(20,20,23,0.86);
+
+      --gray-50:  #18181c;
+      --gray-100: #222228;
+      --gray-200: #2e2e36;
+      --gray-300: #3f3f49;
+      --gray-400: #71717a;
+      --gray-500: #a1a1aa;
+      --gray-600: #d4d4d8;
+      --gray-700: #e4e4e7;
+      --gray-800: #f4f4f5;
+      --gray-900: #fafafa;
+
+      --ink:    #f4f4f5;
+      --ink-2:  #d4d4d8;
+      --ink-3:  #a1a1aa;
+      --ink-4:  #71717a;
+
+      --green:        #4ade80;
+      --green-light:  rgba(34,197,94,0.13);
+      --green-ring:   rgba(74,222,128,0.28);
+      --amber:        #fbbf24;
+      --amber-light:  rgba(245,158,11,0.13);
+      --amber-ring:   rgba(251,191,36,0.28);
+      --red:          #f87171;
+      --red-light:    rgba(239,68,68,0.13);
+      --red-ring:     rgba(248,113,113,0.28);
+      --blue:         #60a5fa;
+      --blue-light:   rgba(59,130,246,0.13);
+      --blue-ring:    rgba(96,165,250,0.28);
+
+      --border:       rgba(255,255,255,0.08);
+      --border-mid:   rgba(255,255,255,0.14);
+      --border-strong:rgba(255,255,255,0.22);
+
+      --sh-xs: 0 1px 2px rgba(0,0,0,.35);
+      --sh-sm: 0 1px 4px rgba(0,0,0,.45), 0 1px 2px rgba(0,0,0,.3);
+      --sh-md: 0 6px 18px rgba(0,0,0,.55), 0 2px 6px rgba(0,0,0,.35);
+      --sh-lg: 0 12px 30px rgba(0,0,0,.65), 0 4px 10px rgba(0,0,0,.4);
+    }
+
+    [data-theme="dark"] .nav {
+      background: rgba(10,10,12,0.80);
+    }
+    [data-theme="dark"] .nav.raised {
+      background: rgba(10,10,12,0.95);
+      box-shadow: 0 1px 0 var(--border), 0 6px 20px rgba(0,0,0,.5);
+    }
+    [data-theme="dark"] .nav-logomark,
+    [data-theme="dark"] .btn-primary,
+    [data-theme="dark"] .step.active .step-dot,
+    [data-theme="dark"] .drop-name {
+      background: #f4f4f5;
+      color: #09090b;
+      border-color: #f4f4f5;
+    }
+    [data-theme="dark"] .btn-primary:hover:not(:disabled) {
+      background: #e4e4e7;
+      border-color: #e4e4e7;
+      box-shadow: 0 4px 16px rgba(255,255,255,.15);
+    }
+    [data-theme="dark"] input:focus,
+    [data-theme="dark"] textarea:focus,
+    [data-theme="dark"] select:focus {
+      box-shadow: 0 0 0 3px rgba(244,244,245,0.12);
+    }
+    [data-theme="dark"] select option {
+      background: #141417;
+      color: #f4f4f5;
+    }
+    @media (max-width: 580px) {
+      [data-theme="dark"] .nav-links {
+        background: rgba(18,18,22,0.98);
+      }
+    }
+
+    /* Theme toggle button in navbar */
+    .theme-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 34px;
+      height: 34px;
+      border-radius: var(--r-sm);
+      border: 1px solid var(--border-mid);
+      background: var(--surface);
+      color: var(--ink-2);
+      cursor: pointer;
+      flex-shrink: 0;
+      will-change: transform, background, color;
+      transition:
+        background var(--t0) var(--out),
+        color var(--t0) var(--out),
+        transform var(--t1) var(--spring);
+    }
+    .theme-btn:hover {
+      background: var(--gray-100);
+      color: var(--ink);
+      transform: translateY(-1px);
+    }
+    .theme-btn:active { transform: scale(0.92); }
+    .theme-btn svg { width: 16px; height: 16px; display: block; }
+    .theme-btn .icon-sun { display: none; }
+    [data-theme="dark"] .theme-btn .icon-sun  { display: block; }
+    [data-theme="dark"] .theme-btn .icon-moon { display: none; }
 
     /* ════════════════════════════════════════════
        RESET + BASE
@@ -955,17 +1073,27 @@
         <span class="nav-logomark">A</span>
         AIvaluate
       </a>
-      <button class="nav-toggle" id="nav-toggle" aria-label="Menu" aria-expanded="false">
-        <span class="bar"></span>
-        <span class="bar"></span>
-        <span class="bar"></span>
-      </button>
       <div class="nav-links" id="nav-links">
         <a href="{{ url_for('index') }}"      {% if request.endpoint=='index'                    %}class="active"{% endif %}>Overview</a>
         <a href="{{ url_for('references') }}" {% if request.endpoint=='references'               %}class="active"{% endif %}>References</a>
         <a href="{{ url_for('upload') }}"     {% if request.endpoint in ('upload','process')     %}class="active"{% endif %}>Evaluate</a>
         <a href="{{ url_for('results') }}"    {% if request.endpoint=='results'                  %}class="active"{% endif %}>Results</a>
         <a href="{{ url_for('settings') }}"   {% if request.endpoint=='settings'                 %}class="active"{% endif %}>Settings</a>
+      </div>
+      <div class="row" style="gap:6px;flex-wrap:nowrap;">
+        <button class="theme-btn" id="theme-toggle" type="button" aria-label="Toggle dark mode" title="Toggle dark mode">
+          <svg class="icon-moon" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M21 12.79A9 9 0 1111.21 3a7 7 0 009.79 9.79z"/>
+          </svg>
+          <svg class="icon-sun" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+            <circle cx="12" cy="12" r="4"/><path stroke-linecap="round" d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32l1.41-1.41"/>
+          </svg>
+        </button>
+        <button class="nav-toggle" id="nav-toggle" aria-label="Menu" aria-expanded="false">
+          <span class="bar"></span>
+          <span class="bar"></span>
+          <span class="bar"></span>
+        </button>
       </div>
     </div>
   </nav>
@@ -982,6 +1110,16 @@
   </main>
 
   <script>
+  /* ── Dark mode toggle ── */
+  const themeBtn = document.getElementById('theme-toggle');
+  themeBtn.addEventListener('click', () => {
+    const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+    const next = isDark ? 'light' : 'dark';
+    if (next === 'dark') document.documentElement.setAttribute('data-theme', 'dark');
+    else document.documentElement.removeAttribute('data-theme');
+    localStorage.setItem('aiv-theme', next);
+  });
+
   /* ── Navbar raise on scroll (rAF-throttled) ── */
   const nav = document.getElementById('nav');
   let rafId = 0;
