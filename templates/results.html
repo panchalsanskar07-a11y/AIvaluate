@@ -1,11 +1,53 @@
 {% extends "base.html" %}
 {% block title %}AIvaluate — Results{% endblock %}
+{% block head %}
+<style>
+  .metrics-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 10px;
+    margin-bottom: 1rem;
+  }
+  @media (max-width: 640px) { .metrics-grid { grid-template-columns: repeat(2, 1fr); } }
+  .metric-box {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    padding: 12px 14px;
+    box-shadow: var(--sh-xs);
+  }
+  .metric-k {
+    font-size: 0.68rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--ink-4);
+    margin-bottom: 4px;
+  }
+  .metric-v {
+    font-size: 1.15rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    color: var(--ink);
+  }
+  .fac-input {
+    width: 72px !important;
+    padding: 5px 8px !important;
+    margin-bottom: 0 !important;
+    font-size: 0.82rem !important;
+    text-align: center;
+  }
+</style>
+{% endblock %}
 {% block content %}
 
 <div class="row-between" style="margin-bottom:1.5rem;">
   <div>
     <h1 style="font-size:1.3rem;font-weight:680;letter-spacing:-.03em;margin-bottom:3px;">Evaluation Results</h1>
-    <p class="text-sm text-mid">Question-by-question marks, FAISS similarity, and examiner feedback.</p>
+    <p class="text-sm text-mid">
+      Mode: <strong>{{ scoring_mode }}</strong>
+      {% if redacted_count %} &middot; {{ redacted_count }} identifier(s) redacted{% endif %}
+    </p>
   </div>
   <div class="row">
     <a href="{{ url_for('references') }}" class="btn btn-secondary btn-sm">Edit References</a>
@@ -14,22 +56,50 @@
 </div>
 
 {% if results %}
+<div class="metrics-grid reveal">
+  <div class="metric-box">
+    <div class="metric-k">MAE (vs Faculty)</div>
+    <div class="metric-v" id="m-mae">{{ metrics.mae if metrics.mae is not none else '—' }}</div>
+  </div>
+  <div class="metric-box">
+    <div class="metric-k">RMSE (vs Faculty)</div>
+    <div class="metric-v" id="m-rmse">{{ metrics.rmse if metrics.rmse is not none else '—' }}</div>
+  </div>
+  <div class="metric-box">
+    <div class="metric-k">Pearson r (PCC)</div>
+    <div class="metric-v" id="m-pcc">{{ metrics.pcc if metrics.pcc is not none else '—' }}</div>
+  </div>
+  <div class="metric-box">
+    <div class="metric-k">Validated Qs</div>
+    <div class="metric-v" id="m-cnt">{{ metrics.count }}</div>
+  </div>
+</div>
+
 <div class="card-flat reveal" style="padding:0;overflow:hidden;">
   <div class="tbl-wrap">
     <table>
       <thead>
         <tr>
           <th>Question</th>
-          <th>LLM Marks</th>
+          <th>AI Marks</th>
+          <th>Faculty Marks</th>
           <th>FAISS</th>
-          <th>Feedback</th>
-          <th>Answer Preview</th>
+          <th>Bloom's</th>
+          <th>Formative Feedback</th>
         </tr>
       </thead>
       <tbody>
         {% for r in results %}
         <tr style="animation: fadeUp .4s cubic-bezier(0.16,1,0.3,1) {{ loop.index0 * 55 }}ms both">
-          <td><strong>{{ r.question }}</strong></td>
+          <td>
+            <strong>{{ r.question }}</strong>
+            {% if r.needs_review %}
+              <div style="margin-top:4px;"><span class="badge badge-amber">Needs Review</span></div>
+            {% endif %}
+            {% if r.confidence and r.confidence != 'N/A' %}
+              <div class="text-xs text-muted" style="margin-top:3px;">Conf: {{ r.confidence }}</div>
+            {% endif %}
+          </td>
           <td>
             {% if r.marks is number %}
               {% set pct = r.marks / r.max_marks if r.max_marks > 0 else 0 %}
@@ -40,18 +110,44 @@
               <span class="badge">{{ r.marks }}</span>
             {% endif %}
           </td>
+          <td>
+            {% if r.marks is number %}
+              <input type="number" class="fac-input" data-q="{{ r.question }}"
+                     value="{{ r.faculty_marks if r.faculty_marks is defined else '' }}"
+                     min="0" max="{{ r.max_marks }}" step="0.5" placeholder="—">
+            {% else %}
+              <span class="text-muted">—</span>
+            {% endif %}
+          </td>
           <td class="font-mono text-sm text-mid">
             {% if r.faiss_score is number %}{{ r.faiss_score }} / {{ r.max_marks }}{% else %}{{ r.faiss_score }}{% endif %}
           </td>
-          <td class="text-mid text-sm">{{ r.feedback }}</td>
-          <td class="text-mid text-sm" style="max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
-            {{ r.student_answer_preview }}
+          <td>
+            {% if r.bloom_level and r.bloom_level != 'N/A' %}
+              <span class="badge">{{ r.bloom_level }}</span>
+            {% else %}
+              <span class="text-muted">—</span>
+            {% endif %}
+          </td>
+          <td class="text-mid text-sm">
+            <div>{{ r.feedback }}</div>
+            {% if r.strengths %}
+              <div class="text-xs" style="margin-top:4px;color:var(--green);"><strong>Strengths:</strong> {{ r.strengths }}</div>
+            {% endif %}
+            {% if r.improvements %}
+              <div class="text-xs" style="margin-top:2px;color:var(--amber);"><strong>Improve:</strong> {{ r.improvements }}</div>
+            {% endif %}
           </td>
         </tr>
         {% endfor %}
       </tbody>
     </table>
   </div>
+</div>
+
+<div class="row-between mt">
+  <span class="text-xs text-muted">Enter manual faculty marks above and click Compute Metrics to evaluate MAE, RMSE, and Pearson Correlation (PCC).</span>
+  <button type="button" class="btn btn-primary btn-sm" onclick="saveValidation()">Compute Validation Metrics</button>
 </div>
 {% else %}
 <div class="card text-center reveal" style="padding:3.5rem 1.5rem;">
@@ -60,4 +156,26 @@
 </div>
 {% endif %}
 
+{% endblock %}
+{% block scripts %}
+<script>
+async function saveValidation() {
+  const map = {};
+  document.querySelectorAll('.fac-input').forEach(inp => {
+    map[inp.dataset.q] = inp.value;
+  });
+  const resp = await fetch('/api/validate_marks', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ faculty_marks: map })
+  });
+  const data = await resp.json();
+  if (data.metrics) {
+    document.getElementById('m-mae').textContent  = data.metrics.mae  !== null ? data.metrics.mae  : '—';
+    document.getElementById('m-rmse').textContent = data.metrics.rmse !== null ? data.metrics.rmse : '—';
+    document.getElementById('m-pcc').textContent  = data.metrics.pcc  !== null ? data.metrics.pcc  : '—';
+    document.getElementById('m-cnt').textContent  = data.metrics.count;
+  }
+}
+</script>
 {% endblock %}

@@ -4,46 +4,93 @@
 
 <div class="page-head reveal">
   <h1>Settings</h1>
-  <p>Select the grading model or provide a custom API key for this session.</p>
+  <p>Configure Microsoft Azure AI Foundry, Azure Document Intelligence, grading mode, and domain context.</p>
 </div>
 
-{% if server_configured %}
+{% if azure_openai_configured or azure_doc_configured %}
 <div class="alert alert-success reveal">
-  <svg width="16" height="16" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" flex-shrink="0" style="flex-shrink:0;margin-top:1px"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+  <svg width="16" height="16" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" style="flex-shrink:0;margin-top:2px"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
   <div>
-    Server key active &mdash; model <strong>{{ model }}</strong>.
-    {% if has_session_override %} Currently using a custom session override.{% endif %}
-    You can grade without entering a key.
+    <strong>Microsoft Azure active:</strong>
+    {% if azure_openai_configured %}Azure AI Foundry (<code>{{ azure_openai_deployment }}</code>){% endif %}
+    {% if azure_openai_configured and azure_doc_configured %} &middot; {% endif %}
+    {% if azure_doc_configured %}Azure Document Intelligence (Read mode){% endif %}
   </div>
 </div>
-{% elif has_session_override %}
+{% elif server_configured %}
 <div class="alert alert-success reveal">
-  Custom session key active.
+  <svg width="16" height="16" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" style="flex-shrink:0;margin-top:2px"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+  <div>
+    Server key active &mdash; model <strong>{{ model }}</strong>. Add Microsoft Azure credentials below or in Render Environment Variables to switch to Azure-only mode.
+  </div>
 </div>
 {% endif %}
 
-<div class="card reveal">
-  <form method="POST">
-    <label for="api_key">
-      API Key
-      {% if server_configured or has_session_override %}
-        <span style="font-weight:400;color:var(--ink-4);font-size:.7rem;text-transform:none;letter-spacing:0;"> — optional override</span>
-      {% endif %}
-    </label>
-    <input type="password" id="api_key" name="api_key" value=""
-      placeholder="{% if has_session_override %}Session override active (paste new key to replace){% elif server_configured %}Using server key (paste yours to override){% else %}AIza…, gsk_…, or sk-…{% endif %}"
+<form method="POST">
+  <div class="card reveal">
+    <div class="label">Microsoft Azure AI Foundry (GPT-4o-mini)</div>
+    <label for="azure_openai_endpoint">Azure OpenAI / AI Foundry Endpoint</label>
+    <input type="text" id="azure_openai_endpoint" name="azure_openai_endpoint"
+      value="{{ azure_openai_endpoint or '' }}"
+      placeholder="https://your-resource.openai.azure.com" autocomplete="off">
+
+    <label for="azure_openai_key">Azure OpenAI API Key</label>
+    <input type="password" id="azure_openai_key" name="azure_openai_key" value=""
+      placeholder="{% if azure_openai_configured %}Configured (paste new key to override){% else %}Paste Azure OpenAI / AI Foundry key{% endif %}"
       autocomplete="off">
 
-    <label for="model">Model</label>
-    <select id="model" name="model">
-      <option value="gemini-4-neon" {% if model=='gemini-4-neon' %}selected{% endif %}>gemini-4-neon (Google Gemini)</option>
-      <option value="gpt-4o-mini"       {% if model=='gpt-4o-mini'       %}selected{% endif %}>gpt-4o-mini (OpenAI)</option>
+    <label for="azure_openai_deployment">Deployment Name</label>
+    <input type="text" id="azure_openai_deployment" name="azure_openai_deployment"
+      value="{{ azure_openai_deployment or 'gpt-4o-mini' }}"
+      placeholder="gpt-4o-mini" style="margin-bottom:0;">
+  </div>
+
+  <div class="card reveal">
+    <div class="label">Microsoft Azure Document Intelligence (OCR Read Mode)</div>
+    <label for="azure_doc_endpoint">Document Intelligence Endpoint</label>
+    <input type="text" id="azure_doc_endpoint" name="azure_doc_endpoint"
+      value="{{ azure_doc_endpoint or '' }}"
+      placeholder="https://your-doc-intel.cognitiveservices.azure.com" autocomplete="off">
+
+    <label for="azure_doc_key">Document Intelligence Key</label>
+    <input type="password" id="azure_doc_key" name="azure_doc_key" value=""
+      placeholder="{% if azure_doc_configured %}Configured (paste new key to override){% else %}Paste Azure Document Intelligence key{% endif %}"
+      autocomplete="off" style="margin-bottom:0;">
+  </div>
+
+  <div class="card reveal">
+    <div class="label">Evaluation &amp; Future Scope Options</div>
+
+    <label for="scoring_mode">Scoring Strategy</label>
+    <select id="scoring_mode" name="scoring_mode">
+      <option value="llm_only"     {% if scoring_mode=='llm_only'     %}selected{% endif %}>Rubric-Guided LLM (FAISS as benchmark only)</option>
+      <option value="hybrid_80_20" {% if scoring_mode=='hybrid_80_20' %}selected{% endif %}>Hybrid Scoring (80% LLM + 20% FAISS)</option>
+      <option value="hybrid_70_30" {% if scoring_mode=='hybrid_70_30' %}selected{% endif %}>Hybrid Scoring (70% LLM + 30% FAISS)</option>
     </select>
 
-    <div class="alert alert-info" style="margin-bottom:1.25rem;">
-      Keys are stored per-session, never in browser HTML. When using Gemini, if <code>gemini-4-neon</code> hits its daily limit, it automatically falls back to <code>gemini-4-hydrogen</code>, <code>gemini-3.8-flash</code>, <code>gemini-3.6-flash</code>, and <code>gemini-3.5-flash-lite</code>.
-      Get a free key from <a href="https://aistudio.google.com/apikey" target="_blank">Google AI Studio</a>.
-    </div>
+    <label for="subject">Subject / Domain Context</label>
+    <select id="subject" name="subject">
+      {% for s in ['General', 'Software Engineering', 'Knowledge Engineering', 'Cloud Computing', 'Data Structures & Algorithms', 'Database Management Systems', 'Operating Systems', 'Computer Networks', 'Mathematics & Sciences'] %}
+      <option value="{{ s }}" {% if subject==s %}selected{% endif %}>{{ s }}</option>
+      {% endfor %}
+    </select>
+
+    <label for="language">Answer Script Language</label>
+    <select id="language" name="language">
+      {% for lang in ['English', 'Hindi', 'Marathi', 'Spanish', 'French', 'Auto-detect'] %}
+      <option value="{{ lang }}" {% if language==lang %}selected{% endif %}>{{ lang }}</option>
+      {% endfor %}
+    </select>
+
+    <label for="model">Fallback / Non-Azure Model</label>
+    <select id="model" name="model">
+      <option value="gpt-4o-mini"       {% if model=='gpt-4o-mini'       %}selected{% endif %}>gpt-4o-mini (Azure / OpenAI)</option>
+      <option value="gemini-4-neon"     {% if model=='gemini-4-neon'     %}selected{% endif %}>gemini-4-neon (Google Gemini fallback)</option>
+    </select>
+
+    <label for="api_key">Optional Non-Azure API Key Override</label>
+    <input type="password" id="api_key" name="api_key" value=""
+      placeholder="Optional: AIza… or sk-…" autocomplete="off" style="margin-bottom:1.1rem;">
 
     <div class="row">
       <button type="submit" class="btn btn-primary">Save Settings</button>
@@ -51,7 +98,7 @@
       <button type="submit" name="clear_key" value="1" class="btn btn-ghost">Reset to Server Default</button>
       {% endif %}
     </div>
-  </form>
-</div>
+  </div>
+</form>
 
 {% endblock %}

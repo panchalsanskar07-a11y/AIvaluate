@@ -10,22 +10,49 @@
     from { opacity:0; transform: translateY(10px) scale(.98); }
     to   { opacity:1; transform: translateY(0)    scale(1); }
   }
-  /* Remove button — only appears on hover of card */
   .q-block .btn-danger {
     opacity: 0.4;
     transition: opacity var(--t0) var(--out), transform var(--t1) var(--spring);
   }
   .q-block:hover .btn-danger { opacity: 1; }
+  .ctx-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+  }
+  @media (max-width: 580px) { .ctx-grid { grid-template-columns: 1fr; } }
 </style>
 {% endblock %}
 
 {% block content %}
 <div class="page-head reveal">
   <h1>Reference Answers &amp; Rubrics</h1>
-  <p>Define model answers, marking criteria, and maximum marks for each question.</p>
+  <p>Define domain context, model answers, marking criteria, and maximum marks for each question.</p>
 </div>
 
 <form method="POST" id="ref-form">
+  <div class="card reveal">
+    <div class="label">Subject &amp; Language Context</div>
+    <div class="ctx-grid">
+      <div>
+        <label for="subject">Subject / Domain</label>
+        <select id="subject" name="subject" style="margin-bottom:0;">
+          {% for s in ['General', 'Software Engineering', 'Knowledge Engineering', 'Cloud Computing', 'Data Structures & Algorithms', 'Database Management Systems', 'Operating Systems', 'Computer Networks', 'Mathematics & Sciences'] %}
+          <option value="{{ s }}" {% if subject==s %}selected{% endif %}>{{ s }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div>
+        <label for="language">Script Language</label>
+        <select id="language" name="language" style="margin-bottom:0;">
+          {% for lang in ['English', 'Hindi', 'Marathi', 'Spanish', 'French', 'Auto-detect'] %}
+          <option value="{{ lang }}" {% if language==lang %}selected{% endif %}>{{ lang }}</option>
+          {% endfor %}
+        </select>
+      </div>
+    </div>
+  </div>
+
   <div id="qcont">
     {% for q_id, ref in references.items() %}
     <div class="card q-block">

@@ -26,7 +26,7 @@
   <div class="row-between mb">
     <div>
       <h2>1 · Extract Text</h2>
-      <p class="text-sm text-mid mt" style="margin-top:2px;">Read text page-by-page from the PDF.</p>
+      <p class="text-sm text-mid" style="margin-top:2px;">Azure Document Intelligence (Read mode) or PyMuPDF + Vision OCR.</p>
     </div>
     <button class="btn btn-primary btn-sm" id="b1" onclick="runExtract()">Run Extraction</button>
   </div>
@@ -43,14 +43,14 @@
   <div class="row-between mb">
     <div>
       <h2>2 · Clean &amp; Anonymize</h2>
-      <p class="text-sm text-mid" style="margin-top:2px;">Normalize OCR text and redact identifiers.</p>
+      <p class="text-sm text-mid" style="margin-top:2px;">Normalize OCR text and redact student identifiers.</p>
     </div>
     <button class="btn btn-primary btn-sm" id="b2" onclick="runClean()">Run Cleaning</button>
   </div>
   <div id="st2" class="loader-row hidden">
     <div class="spinner"></div>
     <div class="dots"><span></span><span></span><span></span></div>
-    <span>Cleaning with LLM…</span>
+    <span>Cleaning &amp; anonymizing…</span>
   </div>
   <pre class="code-out mt hidden" id="o2"></pre>
 </div>
@@ -76,8 +76,8 @@
 <div class="card pipe-card" id="c4">
   <div class="row-between mb">
     <div>
-      <h2>4 · Grade &amp; Score</h2>
-      <p class="text-sm text-mid" style="margin-top:2px;">Evaluate against rubrics and compute FAISS scores.</p>
+      <h2>4 · Grade, Bloom's &amp; FAISS</h2>
+      <p class="text-sm text-mid" style="margin-top:2px;">Rubric evaluation, Bloom's Taxonomy, formative feedback &amp; review flags.</p>
     </div>
     <button class="btn btn-primary btn-sm" id="b4" onclick="runGrade()">Start Grading</button>
   </div>
@@ -96,7 +96,6 @@ function esc(s) { const d=document.createElement('div'); d.textContent=s==null?'
 function show(id){ document.getElementById(id).classList.remove('hidden'); }
 function hide(id){ document.getElementById(id).classList.add('hidden'); }
 
-/* Reveal a card with smooth slide-down */
 function revealCard(id) {
   const el = document.getElementById(id);
   el.classList.add('shown');
@@ -134,7 +133,8 @@ async function runClean() {
   const d = await api('/api/clean');
   hide('st2'); setRunning('c2',false);
   if (d.error) { document.getElementById('o2').textContent='Error: '+d.error; show('o2'); document.getElementById('b2').disabled=false; return false; }
-  document.getElementById('o2').textContent = d.cleaned_text;
+  const red = d.redacted_count ? `\n\n[Anonymization: ${d.redacted_count} identifier(s) redacted]` : '';
+  document.getElementById('o2').textContent = d.cleaned_text + red;
   show('o2'); revealCard('c3'); setStep(3); return true;
 }
 
@@ -167,22 +167,28 @@ async function runGrade() {
     const cls = pct>=0.7?'badge-green':pct>=0.4?'badge-amber':pct>=0?'badge-red':'';
     const m = typeof r.marks==='number'?r.marks+' / '+r.max_marks:r.marks;
     const f = typeof r.faiss_score==='number'?r.faiss_score+' / '+r.max_marks:r.faiss_score;
+    const reviewTag = r.needs_review ? ' <span class="badge badge-amber" style="margin-left:4px;">Review</span>' : '';
+    const bloomTag = r.bloom_level && r.bloom_level !== 'N/A' ? `<span class="badge">${esc(r.bloom_level)}</span>` : '<span class="text-muted">—</span>';
+    let fbHtml = `<div>${esc(r.feedback)}</div>`;
+    if (r.strengths) fbHtml += `<div class="text-xs text-mid" style="margin-top:3px;"><strong>+</strong> ${esc(r.strengths)}</div>`;
+    if (r.improvements) fbHtml += `<div class="text-xs text-mid" style="margin-top:2px;"><strong>→</strong> ${esc(r.improvements)}</div>`;
     rows+=`<tr style="animation:fadeUp .35s cubic-bezier(0.16,1,0.3,1) ${i*55}ms both">
-      <td><strong>${esc(r.question)}</strong></td>
+      <td><strong>${esc(r.question)}</strong>${reviewTag}</td>
       <td><span class="badge ${cls}">${esc(m)}</span></td>
       <td class="font-mono text-sm">${esc(f)}</td>
-      <td class="text-mid">${esc(r.feedback)}</td>
+      <td>${bloomTag}</td>
+      <td class="text-mid">${fbHtml}</td>
     </tr>`;
   });
   out.innerHTML=`
     <div class="tbl-wrap">
       <table>
-        <thead><tr><th>Question</th><th>LLM Marks</th><th>FAISS</th><th>Feedback</th></tr></thead>
+        <thead><tr><th>Question</th><th>Marks</th><th>FAISS</th><th>Bloom's</th><th>Formative Feedback</th></tr></thead>
         <tbody>${rows}</tbody>
       </table>
     </div>
     <div class="row-between mt" style="padding-top:.75rem;border-top:1px solid var(--border);">
-      <a href="{{ url_for('results') }}" class="btn btn-secondary btn-sm">View Full Results</a>
+      <a href="{{ url_for('results') }}" class="btn btn-secondary btn-sm">View Full Results &amp; Validation Metrics</a>
       <div class="text-sm">Total &nbsp;<span class="badge badge-green">${esc(d.total_marks)} / ${esc(d.total_max)}</span></div>
     </div>`;
   show('o4'); setStep(5); return true;
