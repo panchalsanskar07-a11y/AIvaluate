@@ -82,36 +82,36 @@
 
 {% block content %}
 <div class="hero reveal">
-  <div class="hero-label">Answer Script Evaluation</div>
-  <h1>Grade descriptive answer scripts with AI and semantic benchmarks</h1>
-  <p>Upload a student PDF, clean and anonymize text, align to your rubric, and compare LLM scores against a FAISS similarity baseline.</p>
+  <div class="hero-label">Simple Answer Script Evaluation · No API Key Needed</div>
+  <h1>Evaluate descriptive answer scripts locally and manually</h1>
+  <p>Upload a student PDF, extract and clean text locally, match answers against your rubric with FAISS &amp; keywords, and finalize marks manually.</p>
   <div class="row">
     <a href="{{ url_for('upload') }}" class="btn btn-primary btn-lg">Upload Answer Script</a>
     <a href="{{ url_for('references') }}" class="btn btn-secondary btn-lg">Configure Rubrics</a>
   </div>
 </div>
 
-<div class="workflow-label">How it works</div>
+<div class="workflow-label">Simple 4-step process</div>
 <div class="grid-2">
   <div class="feat">
     <div class="feat-num">01 / EXTRACT</div>
-    <h3>Page-by-page PDF OCR</h3>
-    <p>Extracts raw text from student answer scripts using PyMuPDF.</p>
+    <h3>Local PDF Extraction</h3>
+    <p>Extracts text page-by-page using PyMuPDF, with manual text paste/edit support.</p>
   </div>
   <div class="feat">
     <div class="feat-num">02 / CLEAN</div>
     <h3>Cleanup &amp; Anonymization</h3>
-    <p>Fixes OCR errors and redacts student names and roll numbers.</p>
+    <p>Normalizes spacing and redacts student names and roll numbers locally.</p>
   </div>
   <div class="feat">
-    <div class="feat-num">03 / GRADE</div>
-    <h3>Rubric-Guided Scoring</h3>
-    <p>Scores each question against your reference answer and marking criteria.</p>
+    <div class="feat-num">03 / EVALUATE</div>
+    <h3>FAISS &amp; Rubric Matching</h3>
+    <p>Scores answers locally using sentence embeddings and keyword overlap.</p>
   </div>
   <div class="feat">
-    <div class="feat-num">04 / BENCHMARK</div>
-    <h3>FAISS Similarity Score</h3>
-    <p>Independent cosine-similarity score via sentence embeddings.</p>
+    <div class="feat-num">04 / MANUAL REVIEW</div>
+    <h3>Faculty Marks &amp; Metrics</h3>
+    <p>Enter or adjust manual marks in Results and compute MAE, RMSE, and PCC.</p>
   </div>
 </div>
 

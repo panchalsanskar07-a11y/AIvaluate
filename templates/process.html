@@ -4,12 +4,12 @@
 
 <div class="row-between" style="margin-bottom:1.5rem;">
   <div>
-    <h1 style="font-size:1.3rem;font-weight:680;letter-spacing:-.03em;margin-bottom:3px;">Processing Pipeline</h1>
-    <p class="text-sm text-mid">Script: <strong>{{ filename }}</strong></p>
+    <h1 style="font-size:1.3rem;font-weight:680;letter-spacing:-.03em;margin-bottom:3px;">Simple Evaluation Pipeline</h1>
+    <p class="text-sm text-mid">Script: <strong>{{ filename }}</strong> &middot; Local &amp; manual mode (no API key needed)</p>
   </div>
   <div class="row">
     <a href="{{ url_for('upload') }}" class="btn btn-secondary btn-sm">Upload Another</a>
-    <button class="btn btn-accent" id="btn-all" onclick="runAll()">▶ Run Full Pipeline</button>
+    <button class="btn btn-accent" id="btn-all" onclick="runAll()">▶ Run All 4 Steps</button>
   </div>
 </div>
 
@@ -18,7 +18,7 @@
   <div class="step active" id="s1"><div class="step-dot">1</div><span>Extract</span></div>
   <div class="step"        id="s2"><div class="step-dot">2</div><span>Clean</span></div>
   <div class="step"        id="s3"><div class="step-dot">3</div><span>Parse</span></div>
-  <div class="step"        id="s4"><div class="step-dot">4</div><span>Grade</span></div>
+  <div class="step"        id="s4"><div class="step-dot">4</div><span>Evaluate</span></div>
 </div>
 
 <!-- Card 1 -->
@@ -26,16 +26,16 @@
   <div class="row-between mb">
     <div>
       <h2>1 · Extract Text</h2>
-      <p class="text-sm text-mid" style="margin-top:2px;">Azure Document Intelligence (Read mode) or PyMuPDF + Vision OCR.</p>
+      <p class="text-sm text-mid" style="margin-top:2px;">Read text page-by-page locally using PyMuPDF (or paste text manually below).</p>
     </div>
-    <button class="btn btn-primary btn-sm" id="b1" onclick="runExtract()">Run Extraction</button>
+    <button class="btn btn-primary btn-sm" id="b1" onclick="runExtract()">Extract Text</button>
   </div>
   <div id="st1" class="loader-row hidden">
     <div class="spinner"></div>
     <div class="dots"><span></span><span></span><span></span></div>
     <span>Extracting PDF text…</span>
   </div>
-  <pre class="code-out mt hidden" id="o1"></pre>
+  <textarea id="manual-raw" rows="6" class="mt hidden" placeholder="Extracted text appears here — you can also paste or edit text manually before Step 2…"></textarea>
 </div>
 
 <!-- Card 2 -->
@@ -43,9 +43,9 @@
   <div class="row-between mb">
     <div>
       <h2>2 · Clean &amp; Anonymize</h2>
-      <p class="text-sm text-mid" style="margin-top:2px;">Normalize OCR text and redact student identifiers.</p>
+      <p class="text-sm text-mid" style="margin-top:2px;">Normalize spacing and redact student names/roll numbers locally.</p>
     </div>
-    <button class="btn btn-primary btn-sm" id="b2" onclick="runClean()">Run Cleaning</button>
+    <button class="btn btn-primary btn-sm" id="b2" onclick="runClean()">Clean Text</button>
   </div>
   <div id="st2" class="loader-row hidden">
     <div class="spinner"></div>
@@ -60,9 +60,9 @@
   <div class="row-between mb">
     <div>
       <h2>3 · Parse Questions</h2>
-      <p class="text-sm text-mid" style="margin-top:2px;">Split into individual question blocks.</p>
+      <p class="text-sm text-mid" style="margin-top:2px;">Split cleaned text into Q1, Q2, … answer blocks.</p>
     </div>
-    <button class="btn btn-primary btn-sm" id="b3" onclick="runParse()">Parse</button>
+    <button class="btn btn-primary btn-sm" id="b3" onclick="runParse()">Parse Questions</button>
   </div>
   <div id="st3" class="loader-row hidden">
     <div class="spinner"></div>
@@ -76,15 +76,15 @@
 <div class="card pipe-card" id="c4">
   <div class="row-between mb">
     <div>
-      <h2>4 · Grade, Bloom's &amp; FAISS</h2>
-      <p class="text-sm text-mid" style="margin-top:2px;">Rubric evaluation, Bloom's Taxonomy, formative feedback &amp; review flags.</p>
+      <h2>4 · Evaluate &amp; Score</h2>
+      <p class="text-sm text-mid" style="margin-top:2px;">Local FAISS + rubric keyword matching, Bloom's level, and manual faculty scoring.</p>
     </div>
-    <button class="btn btn-primary btn-sm" id="b4" onclick="runGrade()">Start Grading</button>
+    <button class="btn btn-primary btn-sm" id="b4" onclick="runGrade()">Evaluate</button>
   </div>
   <div id="st4" class="loader-row hidden">
     <div class="spinner"></div>
     <div class="dots"><span></span><span></span><span></span></div>
-    <span>Grading and computing FAISS scores…</span>
+    <span>Evaluating answers locally…</span>
   </div>
   <div id="o4" class="mt hidden"></div>
 </div>
@@ -112,30 +112,47 @@ function setStep(n) {
   }
 }
 
-async function api(url) {
-  const r = await fetch(url, { method:'POST', headers:{'Content-Type':'application/json'} });
+async function api(url, body=null) {
+  const opts = { method:'POST', headers:{'Content-Type':'application/json'} };
+  if (body !== null) opts.body = JSON.stringify(body);
+  const r = await fetch(url, opts);
   return r.json();
 }
 
 async function runExtract() {
-  show('st1'); hide('o1'); setRunning('c1',true);
+  show('st1'); setRunning('c1',true);
   document.getElementById('b1').disabled=true;
   const d = await api('/api/extract');
   hide('st1'); setRunning('c1',false);
-  if (d.error) { document.getElementById('o1').textContent='Error: '+d.error; show('o1'); document.getElementById('b1').disabled=false; return false; }
-  document.getElementById('o1').textContent = d.raw_text + '\n\n[' + d.total_chars + ' chars]';
-  show('o1'); revealCard('c2'); setStep(2); return true;
+  const box = document.getElementById('manual-raw');
+  if (d.error) {
+    box.value = '';
+    box.placeholder = 'Error: ' + d.error + ' — You can paste answer text here manually.';
+    show('manual-raw'); revealCard('c2'); setStep(2);
+    document.getElementById('b1').disabled=false;
+    return false;
+  }
+  box.value = d.raw_text || '';
+  if (!box.value.trim()) {
+    box.placeholder = 'No selectable text found in PDF. Paste the student answers here manually (e.g. Q1. ...), then click Clean Text.';
+  }
+  show('manual-raw'); revealCard('c2'); setStep(2);
+  document.getElementById('b1').disabled=false;
+  return Boolean(box.value.trim());
 }
 
 async function runClean() {
   show('st2'); hide('o2'); setRunning('c2',true);
   document.getElementById('b2').disabled=true;
-  const d = await api('/api/clean');
+  const manual = document.getElementById('manual-raw').value;
+  const d = await api('/api/clean', { manual_text: manual });
   hide('st2'); setRunning('c2',false);
   if (d.error) { document.getElementById('o2').textContent='Error: '+d.error; show('o2'); document.getElementById('b2').disabled=false; return false; }
   const red = d.redacted_count ? `\n\n[Anonymization: ${d.redacted_count} identifier(s) redacted]` : '';
   document.getElementById('o2').textContent = d.cleaned_text + red;
-  show('o2'); revealCard('c3'); setStep(3); return true;
+  show('o2'); revealCard('c3'); setStep(3);
+  document.getElementById('b2').disabled=false;
+  return true;
 }
 
 async function runParse() {
@@ -148,7 +165,9 @@ async function runParse() {
   for (const [q,a] of Object.entries(d.answers))
     s+=`[${q}]\n${a.substring(0,300)}${a.length>300?'…':''}\n\n`;
   document.getElementById('o3').textContent = s||'No questions detected.';
-  show('o3'); revealCard('c4'); setStep(4); return true;
+  show('o3'); revealCard('c4'); setStep(4);
+  document.getElementById('b3').disabled=false;
+  return true;
 }
 
 async function runGrade() {
@@ -170,8 +189,8 @@ async function runGrade() {
     const reviewTag = r.needs_review ? ' <span class="badge badge-amber" style="margin-left:4px;">Review</span>' : '';
     const bloomTag = r.bloom_level && r.bloom_level !== 'N/A' ? `<span class="badge">${esc(r.bloom_level)}</span>` : '<span class="text-muted">—</span>';
     let fbHtml = `<div>${esc(r.feedback)}</div>`;
-    if (r.strengths) fbHtml += `<div class="text-xs text-mid" style="margin-top:3px;"><strong>+</strong> ${esc(r.strengths)}</div>`;
-    if (r.improvements) fbHtml += `<div class="text-xs text-mid" style="margin-top:2px;"><strong>→</strong> ${esc(r.improvements)}</div>`;
+    if (r.strengths) fbHtml += `<div class="text-xs text-mid" style="margin-top:3px;"><strong>Matched:</strong> ${esc(r.strengths)}</div>`;
+    if (r.improvements) fbHtml += `<div class="text-xs text-mid" style="margin-top:2px;"><strong>Missing:</strong> ${esc(r.improvements)}</div>`;
     rows+=`<tr style="animation:fadeUp .35s cubic-bezier(0.16,1,0.3,1) ${i*55}ms both">
       <td><strong>${esc(r.question)}</strong>${reviewTag}</td>
       <td><span class="badge ${cls}">${esc(m)}</span></td>
@@ -183,15 +202,17 @@ async function runGrade() {
   out.innerHTML=`
     <div class="tbl-wrap">
       <table>
-        <thead><tr><th>Question</th><th>Marks</th><th>FAISS</th><th>Bloom's</th><th>Formative Feedback</th></tr></thead>
+        <thead><tr><th>Question</th><th>Suggested Marks</th><th>FAISS</th><th>Bloom's</th><th>Feedback</th></tr></thead>
         <tbody>${rows}</tbody>
       </table>
     </div>
     <div class="row-between mt" style="padding-top:.75rem;border-top:1px solid var(--border);">
-      <a href="{{ url_for('results') }}" class="btn btn-secondary btn-sm">View Full Results &amp; Validation Metrics</a>
+      <a href="{{ url_for('results') }}" class="btn btn-secondary btn-sm">Open Results &amp; Enter Manual Marks</a>
       <div class="text-sm">Total &nbsp;<span class="badge badge-green">${esc(d.total_marks)} / ${esc(d.total_max)}</span></div>
     </div>`;
-  show('o4'); setStep(5); return true;
+  show('o4'); setStep(5);
+  document.getElementById('b4').disabled=false;
+  return true;
 }
 
 async function runAll() {
@@ -204,6 +225,7 @@ async function runAll() {
     if (!ok) { btn.disabled=false; btn.textContent='Retry Pipeline'; return; }
   }
   btn.textContent='✓ Done';
+  btn.disabled=false;
 }
 </script>
 {% endblock %}
