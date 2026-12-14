@@ -166,7 +166,8 @@ async function saveValidation() {
   });
   const resp = await fetch('/api/validate_marks', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json', 'X-Session-Id': '{{ current_sid }}' },
     body: JSON.stringify({ faculty_marks: map })
   });
   const data = await resp.json();

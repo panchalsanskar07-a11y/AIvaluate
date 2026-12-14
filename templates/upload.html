@@ -9,28 +9,30 @@
 
 <div class="card reveal">
   <form method="POST" enctype="multipart/form-data" id="form">
-    <div class="drop-zone" id="zone" onclick="document.getElementById('fi').click()">
+    <input type="hidden" name="sid" value="{{ current_sid }}">
+    <label for="fi" class="drop-zone" id="zone" style="display:block;">
       <div class="drop-icon">
         <svg width="22" height="22" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.6">
           <path stroke-linecap="round" stroke-linejoin="round"
                 d="M12 16V4m0 0l-4 4m4-4l4 4M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2"/>
         </svg>
       </div>
-      <p><strong>Click to choose a PDF</strong> or drag and drop</p>
-      <div class="drop-hint">PDF files · up to 50 MB</div>
+      <p><strong>Tap to choose a PDF</strong> or drag and drop</p>
+      <div class="drop-hint">PDF files &middot; up to 50 MB</div>
       <div id="fname" class="drop-name hidden"></div>
-    </div>
-    <input type="file" id="fi" name="file" accept=".pdf" style="display:none">
+    </label>
+    <input type="file" id="fi" name="file" accept=".pdf,application/pdf"
+           style="position:absolute;width:1px;height:1px;opacity:0;overflow:hidden;pointer-events:none;">
 
     <div class="row-between mt">
-      <a href="{{ url_for('references') }}" class="btn btn-secondary">Edit Rubrics</a>
-      <button type="submit" class="btn btn-primary" id="ubtn" disabled>Upload &amp; Continue →</button>
+      <a href="{{ url_for('references', sid=current_sid) }}" class="btn btn-secondary">Edit Rubrics</a>
+      <button type="submit" class="btn btn-primary" id="ubtn" disabled>Upload &amp; Continue &rarr;</button>
     </div>
   </form>
 </div>
 
 <div class="alert alert-info reveal">
-  Make sure your <a href="{{ url_for('references') }}">Reference Answers &amp; Rubrics</a> are saved before grading.
+  Make sure your <a href="{{ url_for('references', sid=current_sid) }}">Reference Answers &amp; Rubrics</a> are saved before grading.
 </div>
 
 {% endblock %}
@@ -40,18 +42,22 @@ const zone  = document.getElementById('zone');
 const fi    = document.getElementById('fi');
 const fname = document.getElementById('fname');
 const ubtn  = document.getElementById('ubtn');
+const form  = document.getElementById('form');
 
 function pick(name) {
   fname.textContent = '📄 ' + name;
   fname.classList.remove('hidden');
   ubtn.disabled = false;
-  zone.style.animation = 'none';          /* stop float */
-  /* re-trigger name pop */
   fname.style.animation = 'none';
   requestAnimationFrame(() => { fname.style.animation = ''; });
 }
 
-fi.addEventListener('change', () => { if (fi.files[0]) pick(fi.files[0].name); });
+fi.addEventListener('change', () => { if (fi.files && fi.files[0]) pick(fi.files[0].name); });
+
+form.addEventListener('submit', () => {
+  ubtn.disabled = true;
+  ubtn.innerHTML = '<div class="spinner" style="border-top-color:currentColor;width:13px;height:13px;border-width:1.5px"></div>&nbsp;Uploading…';
+});
 
 zone.addEventListener('dragover',  e => { e.preventDefault(); zone.classList.add('over'); });
 zone.addEventListener('dragleave', ()=> { zone.classList.remove('over'); });

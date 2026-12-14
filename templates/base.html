@@ -198,7 +198,7 @@
     ════════════════════════════════════════════ */
     *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
 
-    html { scroll-behavior: smooth; }
+    html { scroll-behavior: smooth; -webkit-tap-highlight-color: transparent; }
 
     body {
       font-family: 'Inter', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
@@ -209,10 +209,8 @@
       min-height: 100vh;
       -webkit-font-smoothing: antialiased;
       -moz-osx-font-smoothing: grayscale;
-      /* Promote body to its own GPU layer */
-      will-change: transform;
-      transform: translateZ(0);
     }
+    a, button, input, select, textarea { touch-action: manipulation; }
 
     /* ════════════════════════════════════════════
        NAVBAR
@@ -1074,11 +1072,11 @@
         AIvaluate
       </a>
       <div class="nav-links" id="nav-links">
-        <a href="{{ url_for('index') }}"      {% if request.endpoint=='index'                    %}class="active"{% endif %}>Overview</a>
-        <a href="{{ url_for('references') }}" {% if request.endpoint=='references'               %}class="active"{% endif %}>References</a>
-        <a href="{{ url_for('upload') }}"     {% if request.endpoint in ('upload','process')     %}class="active"{% endif %}>Evaluate</a>
-        <a href="{{ url_for('results') }}"    {% if request.endpoint=='results'                  %}class="active"{% endif %}>Results</a>
-        <a href="{{ url_for('settings') }}"   {% if request.endpoint=='settings'                 %}class="active"{% endif %}>Settings</a>
+        <a href="{{ url_for('index', sid=current_sid) }}"      {% if request.endpoint=='index'                    %}class="active"{% endif %}>Overview</a>
+        <a href="{{ url_for('references', sid=current_sid) }}" {% if request.endpoint=='references'               %}class="active"{% endif %}>References</a>
+        <a href="{{ url_for('upload', sid=current_sid) }}"     {% if request.endpoint in ('upload','process')     %}class="active"{% endif %}>Evaluate</a>
+        <a href="{{ url_for('results', sid=current_sid) }}"    {% if request.endpoint=='results'                  %}class="active"{% endif %}>Results</a>
+        <a href="{{ url_for('settings', sid=current_sid) }}"   {% if request.endpoint=='settings'                 %}class="active"{% endif %}>Settings</a>
       </div>
       <div class="row" style="gap:6px;flex-wrap:nowrap;">
         <button class="theme-btn" id="theme-toggle" type="button" aria-label="Toggle dark mode" title="Toggle dark mode">
@@ -1148,14 +1146,15 @@
     }
   });
 
-  /* ── Scroll reveal ── */
+  /* ── Scroll reveal (with mobile safety fallback) ── */
   if ('IntersectionObserver' in window) {
     const io = new IntersectionObserver(entries => {
       entries.forEach(e => {
         if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); }
       });
-    }, { threshold: 0.07 });
+    }, { threshold: 0.04 });
     document.querySelectorAll('.reveal').forEach(el => io.observe(el));
+    setTimeout(() => document.querySelectorAll('.reveal').forEach(el => el.classList.add('in')), 600);
   } else {
     document.querySelectorAll('.reveal').forEach(el => el.classList.add('in'));
   }

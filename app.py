@@ -14,15 +14,17 @@ from pathlib import Path
 
 from flask import (
     Flask, render_template, request, redirect,
-    url_for, flash, jsonify, session
+    url_for, flash, jsonify, session, g
 )
 from werkzeug.utils import secure_filename
+from werkzeug.middleware.proxy_fix import ProxyFix
 from dotenv import load_dotenv
 
 load_dotenv()
 
 # ── App config ────────────────────────────────────────────────
 app = Flask(__name__)
+app.wsgi_app = ProxyFix(app.wsgi_app, x_proto=1, x_host=1)
 app.secret_key = os.getenv("FLASK_SECRET_KEY", "dev-fallback-key")
 app.config["UPLOAD_FOLDER"] = os.path.join(app.root_path, "uploads")
 app.config["MAX_CONTENT_LENGTH"] = 50 * 1024 * 1024  # 50 MB
@@ -47,14 +49,38 @@ def _store_path(sid: str) -> str:
     return os.path.join(_TMP_STORE, f"{safe}.json")
 
 
+def get_sid() -> str:
+    """Resolve session ID from header/query/form/cookie so mobile browsers work even if cookies are restricted."""
+    if getattr(g, "aiv_sid", None):
+        return g.aiv_sid
+
+    candidate = (
+        request.headers.get("X-Session-Id")
+        or request.args.get("sid")
+        or request.form.get("sid")
+        or session.get("sid")
+        or ""
+    )
+    safe = re.sub(r"[^0-9a-f]", "", str(candidate))[:64]
+    if not safe:
+        safe = uuid.uuid4().hex
+    session["sid"] = safe
+    session.modified = True
+    g.aiv_sid = safe
+    return safe
+
+
+@app.context_processor
+def inject_sid():
+    try:
+        return {"current_sid": get_sid()}
+    except RuntimeError:
+        return {"current_sid": ""}
+
+
 def get_store():
     """Return (and lazily create) the JSON-backed session store for this request."""
-    sid = session.get("sid")
-    if not sid:
-        sid = uuid.uuid4().hex
-        session["sid"] = sid
-        session.modified = True
-
+    sid = get_sid()
     path = _store_path(sid)
     if os.path.exists(path):
         try:
@@ -67,9 +93,7 @@ def get_store():
 
 def save_store(store: dict):
     """Persist the session store dict to /tmp."""
-    sid = session.get("sid")
-    if not sid:
-        return
+    sid = get_sid()
     path = _store_path(sid)
     with open(path, "w") as f:
         json.dump(store, f)
@@ -82,6 +106,9 @@ _faiss_available = True
 
 def get_embedder():
     global _embedder, _faiss_available
+    # On 512MB Render free tier, skip heavy PyTorch download unless explicitly enabled
+    if os.getenv("ENABLE_FAISS_EMBEDDER") != "1":
+        return None
     if _embedder is None and _faiss_available:
         try:
             from sentence_transformers import SentenceTransformer
@@ -152,18 +179,38 @@ def parse_questions(text: str) -> dict:
     return answers
 
 
+def _hashed_bow_vector(text: str, dim: int = 256):
+    """Lightweight deterministic vector for fast, zero-OOM FAISS IndexFlatIP similarity."""
+    import numpy as np
+    vec = np.zeros(dim, dtype="float32")
+    tokens = re.findall(r"[a-zA-Z0-9]{2,}", text.lower())
+    for tok in tokens:
+        idx = sum(ord(ch) * (i + 1) for i, ch in enumerate(tok)) % dim
+        vec[idx] += 1.0
+    norm = float(np.linalg.norm(vec))
+    if norm > 0:
+        vec /= norm
+    return vec
+
+
 def faiss_similarity_score(student_answer: str, ref_answer: str, max_marks: float) -> float:
-    """Compute FAISS-based cosine similarity score scaled to max_marks."""
-    embedder = get_embedder()
-    if embedder is None:
-        return -1
+    """Compute FAISS IndexFlatIP cosine similarity score scaled to max_marks."""
     import numpy as np
     try:
         import faiss
     except ImportError:
         return -1
-    embs = embedder.encode([student_answer, ref_answer], normalize_embeddings=True)
-    embs = np.array(embs, dtype="float32")
+
+    embedder = get_embedder()
+    if embedder is not None:
+        embs = embedder.encode([student_answer, ref_answer], normalize_embeddings=True)
+        embs = np.array(embs, dtype="float32")
+    else:
+        embs = np.vstack([
+            _hashed_bow_vector(student_answer),
+            _hashed_bow_vector(ref_answer),
+        ])
+
     index = faiss.IndexFlatIP(embs.shape[1])
     index.add(embs[1:2])
     D, _ = index.search(embs[0:1], 1)
@@ -386,7 +433,7 @@ def upload():
         store["last_upload"] = "__cached__"
         save_store(store)
         flash(f"'{filename}' uploaded successfully!", "success")
-        return redirect(url_for("process"))
+        return redirect(url_for("process", sid=get_sid()))
     return render_template("upload.html")
 
 
@@ -397,8 +444,8 @@ def process():
     filename = store.get("last_filename", "unknown")
     if not last_upload or (last_upload != "__cached__" and not os.path.exists(last_upload)):
         flash("No file to process. Please upload a PDF first.", "error")
-        return redirect(url_for("upload"))
-    return render_template("process.html", filename=filename)
+        return redirect(url_for("upload", sid=get_sid()))
+    return render_template("process.html", filename=filename, sid=get_sid())
 
 
 @app.route("/api/extract", methods=["POST"])

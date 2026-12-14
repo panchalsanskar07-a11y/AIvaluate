@@ -92,6 +92,7 @@
 {% endblock %}
 {% block scripts %}
 <script>
+const SID = "{{ sid or current_sid }}";
 function esc(s) { const d=document.createElement('div'); d.textContent=s==null?'':String(s); return d.innerHTML; }
 function show(id){ document.getElementById(id).classList.remove('hidden'); }
 function hide(id){ document.getElementById(id).classList.add('hidden'); }
@@ -113,10 +114,18 @@ function setStep(n) {
 }
 
 async function api(url, body=null) {
-  const opts = { method:'POST', headers:{'Content-Type':'application/json'} };
-  if (body !== null) opts.body = JSON.stringify(body);
-  const r = await fetch(url, opts);
-  return r.json();
+  try {
+    const opts = {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', 'X-Session-Id': SID }
+    };
+    if (body !== null) opts.body = JSON.stringify(body);
+    const r = await fetch(url, opts);
+    return await r.json();
+  } catch (err) {
+    return { error: err && err.message ? err.message : 'Network error — please try again.' };
+  }
 }
 
 async function runExtract() {
@@ -207,7 +216,7 @@ async function runGrade() {
       </table>
     </div>
     <div class="row-between mt" style="padding-top:.75rem;border-top:1px solid var(--border);">
-      <a href="{{ url_for('results') }}" class="btn btn-secondary btn-sm">Open Results &amp; Enter Manual Marks</a>
+      <a href="{{ url_for('results', sid=sid or current_sid) }}" class="btn btn-secondary btn-sm">Open Results &amp; Enter Manual Marks</a>
       <div class="text-sm">Total &nbsp;<span class="badge badge-green">${esc(d.total_marks)} / ${esc(d.total_max)}</span></div>
     </div>`;
   show('o4'); setStep(5);
