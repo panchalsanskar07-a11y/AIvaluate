@@ -26,14 +26,17 @@
   <div class="row-between mb">
     <div>
       <h2>1 · Extract Text</h2>
-      <p class="text-sm text-mid" style="margin-top:2px;">Read text page-by-page locally using PyMuPDF (or paste text manually below).</p>
+      <p class="text-sm text-mid" style="margin-top:2px;">PyMuPDF for digital PDFs, or automatic browser Tesseract.js OCR for scanned/handwritten PDFs (zero API keys).</p>
     </div>
-    <button class="btn btn-primary btn-sm" id="b1" onclick="runExtract()">Extract Text</button>
+    <div class="row" style="gap:6px;">
+      <button class="btn btn-secondary btn-sm" id="b1-ocr" onclick="runBrowserOCR()" title="Force browser OCR on scanned pages">Browser OCR</button>
+      <button class="btn btn-primary btn-sm" id="b1" onclick="runExtract()">Extract Text</button>
+    </div>
   </div>
   <div id="st1" class="loader-row hidden">
     <div class="spinner"></div>
     <div class="dots"><span></span><span></span><span></span></div>
-    <span>Extracting PDF text…</span>
+    <span id="st1-msg">Extracting PDF text…</span>
   </div>
   <textarea id="manual-raw" rows="6" class="mt hidden" placeholder="Extracted text appears here — you can also paste or edit text manually before Step 2…"></textarea>
 </div>
@@ -128,7 +131,72 @@ async function api(url, body=null) {
   }
 }
 
+function loadScript(src) {
+  return new Promise((resolve, reject) => {
+    if (document.querySelector(`script[src="${src}"]`)) return resolve();
+    const s = document.createElement('script');
+    s.src = src;
+    s.onload = resolve;
+    s.onerror = () => reject(new Error('Failed to load ' + src));
+    document.head.appendChild(s);
+  });
+}
+
+async function runBrowserOCR() {
+  const msg = document.getElementById('st1-msg');
+  const box = document.getElementById('manual-raw');
+  const btn = document.getElementById('b1');
+  const ocrBtn = document.getElementById('b1-ocr');
+  show('st1'); setRunning('c1', true);
+  btn.disabled = true; ocrBtn.disabled = true;
+
+  try {
+    msg.textContent = 'Loading browser OCR engine (PDF.js + Tesseract.js)…';
+    await loadScript('https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js');
+    await loadScript('https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js');
+    pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js';
+
+    msg.textContent = 'Fetching PDF pages…';
+    const pdfResp = await fetch('/api/pdf?sid=' + encodeURIComponent(SID), { credentials: 'same-origin' });
+    if (!pdfResp.ok) throw new Error('Could not load PDF for browser OCR.');
+    const buf = await pdfResp.arrayBuffer();
+    const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
+    const total = Math.min(pdf.numPages, 10);
+    const pagesText = [];
+
+    for (let p = 1; p <= total; p++) {
+      msg.textContent = `Running browser OCR (Page ${p} of ${total})…`;
+      const page = await pdf.getPage(p);
+      const viewport = page.getViewport({ scale: 2.0 });
+      const canvas = document.createElement('canvas');
+      canvas.width = viewport.width;
+      canvas.height = viewport.height;
+      await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+      const res = await Tesseract.recognize(canvas, 'eng');
+      if (res && res.data && res.data.text && res.data.text.trim()) {
+        pagesText.push(res.data.text.trim());
+      }
+    }
+
+    box.value = pagesText.join('\n\n--- PAGE BREAK ---\n\n');
+    if (!box.value.trim()) {
+      box.placeholder = 'Browser OCR found no readable text. You can paste/type the text manually here.';
+    }
+    show('manual-raw'); revealCard('c2'); setStep(2);
+    return Boolean(box.value.trim());
+  } catch (err) {
+    box.placeholder = 'Browser OCR error: ' + (err.message || err) + ' — You can paste text manually here.';
+    show('manual-raw');
+    return false;
+  } finally {
+    msg.textContent = 'Extracting PDF text…';
+    hide('st1'); setRunning('c1', false);
+    btn.disabled = false; ocrBtn.disabled = false;
+  }
+}
+
 async function runExtract() {
+  document.getElementById('st1-msg').textContent = 'Extracting PDF text…';
   show('st1'); setRunning('c1',true);
   document.getElementById('b1').disabled=true;
   const d = await api('/api/extract');
@@ -142,11 +210,11 @@ async function runExtract() {
     return false;
   }
   box.value = d.raw_text || '';
-  if (!box.value.trim()) {
-    box.placeholder = 'No selectable text found in PDF. Paste the student answers here manually (e.g. Q1. ...), then click Clean Text.';
+  document.getElementById('b1').disabled=false;
+  if (box.value.trim().length < 20 && d.has_pdf) {
+    return await runBrowserOCR();
   }
   show('manual-raw'); revealCard('c2'); setStep(2);
-  document.getElementById('b1').disabled=false;
   return Boolean(box.value.trim());
 }
 

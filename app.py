@@ -9,12 +9,12 @@ Simple 4-step workflow:
      plus manual faculty mark entry & validation metrics (MAE, RMSE, PCC).
 """
 
-import os, re, json, uuid, math
+import os, re, json, uuid, math, shutil
 from pathlib import Path
 
 from flask import (
     Flask, render_template, request, redirect,
-    url_for, flash, jsonify, session, g
+    url_for, flash, jsonify, session, g, send_file
 )
 from werkzeug.utils import secure_filename
 from werkzeug.middleware.proxy_fix import ProxyFix
@@ -47,6 +47,11 @@ ALLOWED_EXTENSIONS = {"pdf"}
 def _store_path(sid: str) -> str:
     safe = re.sub(r"[^0-9a-f]", "", sid)[:64]
     return os.path.join(_TMP_STORE, f"{safe}.json")
+
+
+def _pdf_path(sid: str) -> str:
+    safe = re.sub(r"[^0-9a-f]", "", sid)[:64]
+    return os.path.join(_TMP_STORE, f"{safe}.pdf")
 
 
 def get_sid() -> str:
@@ -420,6 +425,11 @@ def upload():
 
         store = get_store()
         store["last_filename"] = filename
+        sid = get_sid()
+        try:
+            shutil.copyfile(filepath, _pdf_path(sid))
+        except OSError:
+            pass
         try:
             raw_text = extract_text_from_pdf(filepath)
             store["raw_text_cached"] = raw_text
@@ -450,6 +460,15 @@ def process():
     return render_template("process.html", filename=filename, sid=get_sid())
 
 
+@app.route("/api/pdf")
+def api_pdf():
+    """Serve the uploaded PDF to the browser for client-side Tesseract.js OCR."""
+    path = _pdf_path(get_sid())
+    if not os.path.exists(path):
+        return jsonify({"error": "PDF not found"}), 404
+    return send_file(path, mimetype="application/pdf")
+
+
 @app.route("/api/extract", methods=["POST"])
 def api_extract():
     """Step 1: Extract text from PDF via PyMuPDF."""
@@ -468,7 +487,12 @@ def api_extract():
 
         store["raw_text"] = raw_text
         save_store(store)
-        return jsonify({"status": "ok", "raw_text": raw_text[:5000], "total_chars": len(raw_text)})
+        return jsonify({
+            "status": "ok",
+            "raw_text": raw_text[:5000],
+            "total_chars": len(raw_text),
+            "has_pdf": os.path.exists(_pdf_path(get_sid())),
+        })
     except Exception as e:
         return jsonify({"error": str(e)}), 500
 
