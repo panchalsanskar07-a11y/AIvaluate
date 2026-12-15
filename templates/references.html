@@ -27,7 +27,7 @@
 {% block content %}
 <div class="page-head reveal">
   <h1>Reference Answers &amp; Rubrics</h1>
-  <p>Define domain context, model answers, marking criteria, and maximum marks for each question.</p>
+  <p>Define domain context, model answers, marking criteria, Bloom's Taxonomy levels (L1–L6), and maximum marks.</p>
 </div>
 
 <form method="POST" id="ref-form">
@@ -66,8 +66,25 @@
       <textarea name="ref_answer" rows="3" placeholder="Enter the ideal model answer…">{{ ref.ref_answer }}</textarea>
       <label>Marking Rubric</label>
       <textarea name="rubric" rows="2" placeholder="e.g. Full marks for X, Y, Z; partial for…">{{ ref.rubric }}</textarea>
-      <label>Maximum Marks</label>
-      <input type="number" name="max_marks" value="{{ ref.max_marks }}" min="0" step="0.5" style="max-width:120px;margin-bottom:0;">
+      <div class="ctx-grid">
+        <div>
+          <label>Maximum Marks</label>
+          <input type="number" name="max_marks" value="{{ ref.max_marks }}" min="0" step="0.5" style="margin-bottom:0;">
+        </div>
+        <div>
+          <label>Bloom's Taxonomy Level</label>
+          <select name="bloom_level" style="margin-bottom:0;">
+            {% set bl = ref.bloom_level if ref.bloom_level is defined else 'Auto' %}
+            <option value="Auto"             {% if bl=='Auto'             %}selected{% endif %}>Auto-detect (L1–L6)</option>
+            <option value="L1 - Remember"    {% if bl=='L1 - Remember'    %}selected{% endif %}>L1 - Remember</option>
+            <option value="L2 - Understand"  {% if bl=='L2 - Understand'  %}selected{% endif %}>L2 - Understand</option>
+            <option value="L3 - Apply"       {% if bl=='L3 - Apply'       %}selected{% endif %}>L3 - Apply</option>
+            <option value="L4 - Analyze"     {% if bl=='L4 - Analyze'     %}selected{% endif %}>L4 - Analyze</option>
+            <option value="L5 - Evaluate"    {% if bl=='L5 - Evaluate'    %}selected{% endif %}>L5 - Evaluate</option>
+            <option value="L6 - Create"      {% if bl=='L6 - Create'      %}selected{% endif %}>L6 - Create</option>
+          </select>
+        </div>
+      </div>
     </div>
     {% endfor %}
   </div>
@@ -106,8 +123,24 @@ function addQ() {
     <textarea name="ref_answer" rows="3" placeholder="Enter the ideal model answer…"></textarea>
     <label>Marking Rubric</label>
     <textarea name="rubric" rows="2" placeholder="e.g. Full marks for X, Y, Z; partial for…"></textarea>
-    <label>Maximum Marks</label>
-    <input type="number" name="max_marks" value="10" min="0" step="0.5" style="max-width:120px;margin-bottom:0;">
+    <div class="ctx-grid">
+      <div>
+        <label>Maximum Marks</label>
+        <input type="number" name="max_marks" value="10" min="0" step="0.5" style="margin-bottom:0;">
+      </div>
+      <div>
+        <label>Bloom's Taxonomy Level</label>
+        <select name="bloom_level" style="margin-bottom:0;">
+          <option value="Auto">Auto-detect (L1–L6)</option>
+          <option value="L1 - Remember">L1 - Remember</option>
+          <option value="L2 - Understand">L2 - Understand</option>
+          <option value="L3 - Apply">L3 - Apply</option>
+          <option value="L4 - Analyze">L4 - Analyze</option>
+          <option value="L5 - Evaluate">L5 - Evaluate</option>
+          <option value="L6 - Create">L6 - Create</option>
+        </select>
+      </div>
+    </div>
   `;
   document.getElementById('qcont').appendChild(div);
   setTimeout(() => div.scrollIntoView({ behavior:'smooth', block:'nearest' }), 60);

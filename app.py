@@ -234,19 +234,19 @@ def _extract_keywords(text: str) -> set:
 def _infer_bloom_level(text: str) -> str:
     low = text.lower()
     if any(w in low for w in ("design", "create", "propose", "formulate", "build")):
-        return "Create"
+        return "L6 - Create"
     if any(w in low for w in ("evaluate", "justify", "critique", "assess", "recommend")):
-        return "Evaluate"
+        return "L5 - Evaluate"
     if any(w in low for w in ("compare", "contrast", "analyze", "differentiate", "diagram")):
-        return "Analyze"
+        return "L4 - Analyze"
     if any(w in low for w in ("apply", "implement", "solve", "demonstrate", "calculate")):
-        return "Apply"
+        return "L3 - Apply"
     if any(w in low for w in ("explain", "describe", "summarize", "discuss", "why", "how")):
-        return "Understand"
-    return "Remember"
+        return "L2 - Understand"
+    return "L1 - Remember"
 
 
-def evaluate_answer_locally(student_answer: str, ref_answer: str, rubric: str, max_marks: float):
+def evaluate_answer_locally(student_answer: str, ref_answer: str, rubric: str, max_marks: float, bloom_override: str = "Auto"):
     """Evaluate answer locally using keyword/rubric overlap + FAISS similarity (no API key)."""
     ref_kw = _extract_keywords(ref_answer + " " + rubric)
     stu_kw = _extract_keywords(student_answer)
@@ -271,7 +271,7 @@ def evaluate_answer_locally(student_answer: str, ref_answer: str, rubric: str, m
     raw_marks = max(0.0, min(float(max_marks), combined_ratio * float(max_marks)))
     marks = round(raw_marks * 2) / 2
 
-    bloom_level = _infer_bloom_level(ref_answer + " " + student_answer)
+    bloom_level = bloom_override if (bloom_override and bloom_override != "Auto") else _infer_bloom_level(ref_answer + " " + rubric + " " + student_answer)
     pct = round(combined_ratio * 100)
     strengths = ", ".join(matched[:6]) if matched else "None detected"
     improvements = ", ".join(missing[:6]) if missing else "All key concepts covered"
@@ -326,11 +326,11 @@ def compute_validation_metrics(results: list) -> dict:
 
 # ── Reference answers store ───────────────────────────────────
 DEFAULT_REFERENCES = {
-    "Q1": {"ref_answer": "", "rubric": "", "max_marks": 10},
-    "Q2": {"ref_answer": "", "rubric": "", "max_marks": 10},
-    "Q3": {"ref_answer": "", "rubric": "", "max_marks": 10},
-    "Q4": {"ref_answer": "", "rubric": "", "max_marks": 10},
-    "Q5": {"ref_answer": "", "rubric": "", "max_marks": 10},
+    "Q1": {"ref_answer": "", "rubric": "", "max_marks": 10, "bloom_level": "Auto"},
+    "Q2": {"ref_answer": "", "rubric": "", "max_marks": 10, "bloom_level": "Auto"},
+    "Q3": {"ref_answer": "", "rubric": "", "max_marks": 10, "bloom_level": "Auto"},
+    "Q4": {"ref_answer": "", "rubric": "", "max_marks": 10, "bloom_level": "Auto"},
+    "Q5": {"ref_answer": "", "rubric": "", "max_marks": 10, "bloom_level": "Auto"},
 }
 
 
@@ -369,6 +369,7 @@ def references():
         ref_answers = request.form.getlist("ref_answer")
         rubrics = request.form.getlist("rubric")
         max_marks_list = request.form.getlist("max_marks")
+        bloom_list = request.form.getlist("bloom_level")
         for i, q_id in enumerate(q_ids):
             q_id = q_id.strip().upper()
             if q_id:
@@ -376,6 +377,7 @@ def references():
                     "ref_answer": ref_answers[i] if i < len(ref_answers) else "",
                     "rubric": rubrics[i] if i < len(rubrics) else "",
                     "max_marks": float(max_marks_list[i]) if i < len(max_marks_list) and max_marks_list[i] else 10,
+                    "bloom_level": bloom_list[i] if i < len(bloom_list) and bloom_list[i] else "Auto",
                 }
         subject = request.form.get("subject", "").strip()
         language = request.form.get("language", "").strip()
@@ -386,7 +388,7 @@ def references():
         store["references"] = new_refs
         save_store(store)
         flash(f"Saved {len(new_refs)} reference answer(s).", "success")
-        return redirect(url_for("references"))
+        return redirect(url_for("references", sid=get_sid()))
 
     refs = store.get("references", DEFAULT_REFERENCES)
     return render_template(
@@ -520,13 +522,14 @@ def api_grade():
         ref_answer = ref.get("ref_answer", "")
         rubric = ref.get("rubric", "")
         max_marks = float(ref.get("max_marks", 10))
+        bloom_override = ref.get("bloom_level", "Auto")
 
         if not ref_answer:
             results.append({
                 "question": q_id,
                 "marks": 0.0,
                 "max_marks": max_marks,
-                "bloom_level": _infer_bloom_level(student_ans),
+                "bloom_level": bloom_override if (bloom_override and bloom_override != "Auto") else _infer_bloom_level(student_ans),
                 "confidence": "Manual",
                 "needs_review": True,
                 "feedback": "No reference answer set — enter manual marks in Results.",
@@ -538,7 +541,7 @@ def api_grade():
             total_max += max_marks
             continue
 
-        eval_res = evaluate_answer_locally(student_ans, ref_answer, rubric, max_marks)
+        eval_res = evaluate_answer_locally(student_ans, ref_answer, rubric, max_marks, bloom_override=bloom_override)
         total_marks += eval_res["marks"]
         total_max += max_marks
 
