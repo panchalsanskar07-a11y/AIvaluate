@@ -1,22 +1,73 @@
 {% extends "base.html" %}
-{% block title %}AIvaluate — Preferences{% endblock %}
+{% block title %}AIvaluate — Microsoft Azure &amp; Settings{% endblock %}
 {% block content %}
 
 <div class="page-head reveal">
-  <h1>Preferences</h1>
-  <p>Configure subject context and script language. No API key is required.</p>
+  <h1>Microsoft Azure &amp; Settings</h1>
+  <p>Configure Azure Document Intelligence (handwritten OCR) and Azure AI Foundry / Azure OpenAI (GPT-4o-mini). Falls back to local/Tesseract.js mode automatically when not set.</p>
 </div>
 
+{% if azure_openai_configured or azure_doc_configured %}
 <div class="alert alert-success reveal">
   <svg width="16" height="16" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" style="flex-shrink:0;margin-top:2px"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
   <div>
-    <strong>Local &amp; Manual Mode Active</strong> — All extraction, cleaning, parsing, and FAISS + rubric evaluation run locally with zero API keys.
+    <strong>Microsoft Azure Active:</strong>
+    {% if azure_doc_configured %}Azure Document Intelligence (Read mode){% endif %}
+    {% if azure_doc_configured and azure_openai_configured %} &middot; {% endif %}
+    {% if azure_openai_configured %}Azure OpenAI (<code>{{ azure_openai_deployment }}</code>){% endif %}
   </div>
 </div>
+{% else %}
+<div class="alert alert-info reveal">
+  <div>
+    <strong>Local Fallback Mode Active:</strong> Add your Microsoft Azure credentials below (or in Render Environment Variables) to enable Azure Read OCR and Azure OpenAI grading.
+  </div>
+</div>
+{% endif %}
 
 <form method="POST">
+  <input type="hidden" name="sid" value="{{ current_sid }}">
+
+  <div class="card reveal">
+    <div class="label">Microsoft Azure Document Intelligence (Handwritten &amp; Scanned OCR)</div>
+    <label for="azure_doc_endpoint">Document Intelligence Endpoint</label>
+    <input type="text" id="azure_doc_endpoint" name="azure_doc_endpoint"
+      value="{{ azure_doc_endpoint or '' }}"
+      placeholder="https://your-resource.cognitiveservices.azure.com" autocomplete="off">
+
+    <label for="azure_doc_key">Document Intelligence Key</label>
+    <input type="password" id="azure_doc_key" name="azure_doc_key" value=""
+      placeholder="{% if azure_doc_configured %}Configured (paste new key to override){% else %}Paste Azure Document Intelligence key{% endif %}"
+      autocomplete="off" style="margin-bottom:0;">
+  </div>
+
+  <div class="card reveal">
+    <div class="label">Microsoft Azure AI Foundry / Azure OpenAI (GPT-4o-mini)</div>
+    <label for="azure_openai_endpoint">Azure OpenAI Endpoint</label>
+    <input type="text" id="azure_openai_endpoint" name="azure_openai_endpoint"
+      value="{{ azure_openai_endpoint or '' }}"
+      placeholder="https://your-resource.openai.azure.com" autocomplete="off">
+
+    <label for="azure_openai_key">Azure OpenAI API Key</label>
+    <input type="password" id="azure_openai_key" name="azure_openai_key" value=""
+      placeholder="{% if azure_openai_configured %}Configured (paste new key to override){% else %}Paste Azure OpenAI API key{% endif %}"
+      autocomplete="off">
+
+    <label for="azure_openai_deployment">Deployment Name</label>
+    <input type="text" id="azure_openai_deployment" name="azure_openai_deployment"
+      value="{{ azure_openai_deployment or 'gpt-4o-mini' }}"
+      placeholder="gpt-4o-mini" style="margin-bottom:0;">
+  </div>
+
   <div class="card reveal">
     <div class="label">Evaluation Preferences</div>
+
+    <label for="scoring_mode">Scoring Strategy</label>
+    <select id="scoring_mode" name="scoring_mode">
+      <option value="azure_only"   {% if scoring_mode=='azure_only'   %}selected{% endif %}>Azure OpenAI Rubric Score (FAISS as benchmark only)</option>
+      <option value="hybrid_80_20" {% if scoring_mode=='hybrid_80_20' %}selected{% endif %}>Hybrid Scoring (80% Azure OpenAI + 20% FAISS)</option>
+      <option value="hybrid_70_30" {% if scoring_mode=='hybrid_70_30' %}selected{% endif %}>Hybrid Scoring (70% Azure OpenAI + 30% FAISS)</option>
+    </select>
 
     <label for="subject">Subject / Domain Context</label>
     <select id="subject" name="subject">
@@ -33,7 +84,10 @@
     </select>
 
     <div class="row">
-      <button type="submit" class="btn btn-primary">Save Preferences</button>
+      <button type="submit" class="btn btn-primary">Save Settings</button>
+      {% if has_session_override %}
+      <button type="submit" name="clear_azure" value="1" class="btn btn-ghost">Reset to Server Default</button>
+      {% endif %}
     </div>
   </div>
 </form>

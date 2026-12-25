@@ -9,7 +9,8 @@ Simple 4-step workflow:
      plus manual faculty mark entry & validation metrics (MAE, RMSE, PCC).
 """
 
-import os, re, json, uuid, math, shutil
+import os, re, json, uuid, math, shutil, time
+import urllib.request, urllib.error
 from pathlib import Path
 
 from flask import (
@@ -123,14 +124,101 @@ def get_embedder():
     return _embedder
 
 
+# ── Microsoft Azure Config ────────────────────────────────────
+
+def get_azure_openai_config():
+    """Return (endpoint, api_key, deployment, api_version) if Azure OpenAI / AI Foundry is configured."""
+    store = get_store()
+    endpoint = (store.get("azure_openai_endpoint") or os.getenv("AZURE_OPENAI_ENDPOINT") or "").strip().rstrip("/")
+    api_key = (store.get("azure_openai_key") or os.getenv("AZURE_OPENAI_API_KEY") or "").strip()
+    deployment = (store.get("azure_openai_deployment") or os.getenv("AZURE_OPENAI_DEPLOYMENT") or "gpt-4o-mini").strip()
+    api_version = (os.getenv("AZURE_OPENAI_API_VERSION") or "2024-10-21").strip()
+    return endpoint, api_key, deployment, api_version
+
+
+def get_azure_doc_intel_config():
+    """Return (endpoint, key) if Azure Document Intelligence is configured."""
+    store = get_store()
+    endpoint = (store.get("azure_doc_endpoint") or os.getenv("AZURE_DOCUMENT_INTELLIGENCE_ENDPOINT") or "").strip().rstrip("/")
+    key = (store.get("azure_doc_key") or os.getenv("AZURE_DOCUMENT_INTELLIGENCE_KEY") or "").strip()
+    return endpoint, key
+
+
+def get_azure_client():
+    """Build AzureOpenAI client and return (client, deployment) if configured, else (None, None)."""
+    endpoint, api_key, deployment, api_version = get_azure_openai_config()
+    if not endpoint or not api_key:
+        return None, None
+    from openai import AzureOpenAI
+    return AzureOpenAI(api_key=api_key, azure_endpoint=endpoint, api_version=api_version), deployment
+
+
 # ── Helpers ───────────────────────────────────────────────────
 
 def allowed_file(filename):
     return "." in filename and filename.rsplit(".", 1)[1].lower() in ALLOWED_EXTENSIONS
 
 
+def extract_with_azure_doc_intel(filepath: str) -> str:
+    """Extract text (printed + handwritten) in Read mode via Microsoft Azure Document Intelligence REST API."""
+    endpoint, key = get_azure_doc_intel_config()
+    if not endpoint or not key:
+        return ""
+
+    with open(filepath, "rb") as f:
+        pdf_bytes = f.read()
+
+    analyze_url = (
+        f"{endpoint}/documentintelligence/documentModels/prebuilt-read:analyze"
+        f"?api-version=2024-11-30"
+    )
+    req = urllib.request.Request(
+        analyze_url,
+        data=pdf_bytes,
+        method="POST",
+        headers={
+            "Content-Type": "application/pdf",
+            "Ocp-Apim-Subscription-Key": key,
+        },
+    )
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        op_url = resp.headers.get("Operation-Location")
+    if not op_url:
+        return ""
+
+    for _ in range(30):
+        time.sleep(1.0)
+        poll_req = urllib.request.Request(op_url, headers={"Ocp-Apim-Subscription-Key": key})
+        with urllib.request.urlopen(poll_req, timeout=20) as poll_resp:
+            result = json.loads(poll_resp.read().decode("utf-8"))
+        status = result.get("status", "").lower()
+        if status == "succeeded":
+            pages = result.get("analyzeResult", {}).get("pages", [])
+            if pages:
+                page_texts = []
+                for p in pages:
+                    lines = [ln.get("content", "") for ln in p.get("lines", []) if ln.get("content")]
+                    if lines:
+                        page_texts.append("\n".join(lines))
+                if page_texts:
+                    return "\n\n--- PAGE BREAK ---\n\n".join(page_texts)
+            return result.get("analyzeResult", {}).get("content", "")
+        if status == "failed":
+            raise RuntimeError("Azure Document Intelligence Read analysis failed.")
+    raise TimeoutError("Azure Document Intelligence Read analysis timed out.")
+
+
 def extract_text_from_pdf(filepath):
-    """Extract text page-by-page locally using PyMuPDF."""
+    """Extract text via Azure Document Intelligence (Read mode) if configured, else PyMuPDF."""
+    ep, key = get_azure_doc_intel_config()
+    if ep and key:
+        try:
+            az_text = extract_with_azure_doc_intel(filepath)
+            if az_text.strip():
+                return az_text
+        except Exception:
+            pass
+
     import pymupdf
     doc = pymupdf.open(filepath)
     pages = []
@@ -162,8 +250,36 @@ def clean_text_locally(raw_text: str) -> str:
     return text.strip()
 
 
+def clean_text_with_azure(raw_text: str, language: str = "English") -> str:
+    """Clean OCR text and anonymize identifiers via Azure OpenAI (falls back to local cleanup)."""
+    client, deployment = get_azure_client()
+    if client is None:
+        return clean_text_locally(raw_text)
+
+    lang_note = f"The script is in {language}; preserve that language accurately.\n" if language and language != "English" else ""
+    prompt = (
+        "You are an OCR post-processor for scanned student answer scripts.\n"
+        f"{lang_note}"
+        "Given the raw OCR text below:\n"
+        "1. Fix obvious spelling and punctuation errors caused by OCR.\n"
+        "2. Improve spacing and formatting.\n"
+        "3. Replace any personal identifiers (names, roll numbers, seat numbers) with [REDACTED].\n"
+        "4. Preserve the student's intended meaning exactly.\n"
+        "5. Keep question numbers (e.g. Q1, Q2) intact.\n\n"
+        "Return ONLY the cleaned text, nothing else.\n\n"
+        "--- RAW OCR TEXT ---\n" + raw_text[:12000]
+    )
+    try:
+        resp = client.chat.completions.create(
+            model=deployment,
+            messages=[{"role": "user", "content": prompt}],
+            temperature=0.1,
+            max_tokens=4096,
+        )
+        return resp.choices[0].message.content.strip()
+    except Exception:
+        return clean_text_locally(raw_text)
 def parse_questions(text: str) -> dict:
-    """Split cleaned text into {question_id: answer_text} using regex."""
     pattern = r"(?:^|\n)\s*(Q\.?\s*\d+[a-z]?[\.\)\:]?)"
     parts = re.split(pattern, text, flags=re.IGNORECASE)
 
@@ -296,6 +412,100 @@ def evaluate_answer_locally(student_answer: str, ref_answer: str, rubric: str, m
     }
 
 
+def evaluate_answer_with_azure(
+    question_id: str,
+    student_answer: str,
+    ref_answer: str,
+    rubric: str,
+    max_marks: float,
+    subject: str = "General",
+    language: str = "English",
+    bloom_override: str = "Auto",
+    scoring_mode: str = "azure_only",
+):
+    """Evaluate answer using Microsoft Azure OpenAI + FAISS benchmark (falls back to local evaluation)."""
+    client, deployment = get_azure_client()
+    if client is None:
+        return evaluate_answer_locally(student_answer, ref_answer, rubric, max_marks, bloom_override=bloom_override)
+
+    prompt = (
+        f"You are a strict, fair examiner for {subject} (language: {language}).\n\n"
+        f"**Question:** {question_id}\n"
+        f"**Maximum Marks:** {max_marks}\n"
+        f"**Reference Answer:**\n{ref_answer}\n\n"
+        f"**Marking Rubric:**\n{rubric or 'Award marks based on correctness and completeness.'}\n\n"
+        f"**Student Answer:**\n{student_answer}\n\n"
+        f"Instructions:\n"
+        f"1. Award marks out of {max_marks} (half-marks allowed; never exceed {max_marks}).\n"
+        f"2. Classify Bloom's Taxonomy level as one of: L1 - Remember, L2 - Understand, L3 - Apply, L4 - Analyze, L5 - Evaluate, L6 - Create.\n"
+        f"3. Provide concise summary feedback, key strengths, and missing points/improvements.\n"
+        f"4. Rate grading confidence: High, Medium, or Low.\n\n"
+        f"Respond in EXACT JSON format:\n"
+        f'{{"marks": <number>, "bloom_level": "<L1 - Remember|...>", "feedback": "<one-line summary>", '
+        f'"strengths": "<what was right>", "improvements": "<what is missing>", "confidence": "<High|Medium|Low>"}}'
+    )
+
+    llm_data = None
+    for attempt in range(2):
+        try:
+            resp = client.chat.completions.create(
+                model=deployment,
+                messages=[{"role": "user", "content": prompt}],
+                temperature=0.0,
+                max_tokens=450,
+            )
+            raw = resp.choices[0].message.content.strip()
+            m = re.search(r"\{.*\}", raw, re.DOTALL)
+            if m:
+                llm_data = json.loads(m.group())
+                break
+        except Exception:
+            if attempt == 0:
+                time.sleep(0.5)
+
+    if llm_data is None:
+        return evaluate_answer_locally(student_answer, ref_answer, rubric, max_marks, bloom_override=bloom_override)
+
+    llm_marks = llm_data.get("marks", 0)
+    if isinstance(llm_marks, (int, float)):
+        llm_marks = max(0.0, min(float(max_marks), float(llm_marks)))
+    else:
+        llm_marks = 0.0
+
+    faiss_score = -1
+    try:
+        faiss_score = faiss_similarity_score(student_answer, ref_answer, max_marks)
+    except Exception:
+        faiss_score = -1
+
+    final_marks = llm_marks
+    needs_review = str(llm_data.get("confidence", "")).lower() == "low"
+    if isinstance(faiss_score, (int, float)) and faiss_score >= 0 and max_marks > 0:
+        if abs(llm_marks - faiss_score) / max_marks >= 0.35:
+            needs_review = True
+        if scoring_mode == "hybrid_80_20":
+            final_marks = round((0.8 * llm_marks + 0.2 * faiss_score) * 2) / 2
+        elif scoring_mode == "hybrid_70_30":
+            final_marks = round((0.7 * llm_marks + 0.3 * faiss_score) * 2) / 2
+
+    bloom_level = (
+        bloom_override
+        if (bloom_override and bloom_override != "Auto")
+        else llm_data.get("bloom_level") or _infer_bloom_level(ref_answer + " " + student_answer)
+    )
+
+    return {
+        "marks": final_marks,
+        "faiss_score": faiss_score if faiss_score >= 0 else "N/A",
+        "bloom_level": bloom_level,
+        "feedback": llm_data.get("feedback", ""),
+        "strengths": llm_data.get("strengths", ""),
+        "improvements": llm_data.get("improvements", ""),
+        "confidence": llm_data.get("confidence", "High"),
+        "needs_review": needs_review,
+    }
+
+
 def compute_validation_metrics(results: list) -> dict:
     """Compute MAE, RMSE, and Pearson Correlation Coefficient (PCC) against faculty-assigned marks."""
     pairs = []
@@ -350,16 +560,38 @@ def index():
 def settings():
     store = get_store()
     if request.method == "POST":
-        for field in ("subject", "language"):
+        if request.form.get("clear_azure") == "1":
+            for k in (
+                "azure_openai_endpoint", "azure_openai_key", "azure_openai_deployment",
+                "azure_doc_endpoint", "azure_doc_key", "scoring_mode", "subject", "language",
+            ):
+                store.pop(k, None)
+            save_store(store)
+            flash("Reset to server default Azure & local settings.", "success")
+            return redirect(url_for("settings", sid=get_sid()))
+
+        for field in (
+            "azure_openai_endpoint", "azure_openai_key", "azure_openai_deployment",
+            "azure_doc_endpoint", "azure_doc_key", "scoring_mode", "subject", "language",
+        ):
             val = request.form.get(field, "").strip()
             if val:
                 store[field] = val
         save_store(store)
-        flash("Preferences saved!", "success")
-        return redirect(url_for("settings"))
+        flash("Microsoft Azure & evaluation settings saved!", "success")
+        return redirect(url_for("settings", sid=get_sid()))
 
+    az_ep, az_key, az_dep, _ = get_azure_openai_config()
+    doc_ep, doc_key = get_azure_doc_intel_config()
     return render_template(
         "settings.html",
+        azure_openai_configured=bool(az_ep and az_key),
+        azure_doc_configured=bool(doc_ep and doc_key),
+        azure_openai_endpoint=az_ep,
+        azure_openai_deployment=az_dep,
+        azure_doc_endpoint=doc_ep,
+        has_session_override=bool(store.get("azure_openai_key") or store.get("azure_doc_key")),
+        scoring_mode=store.get("scoring_mode", "azure_only"),
         subject=store.get("subject", "General"),
         language=store.get("language", "English"),
     )
@@ -507,7 +739,8 @@ def api_clean():
     if not raw_text.strip():
         return jsonify({"error": "No extracted text. Run extraction or paste text manually."}), 400
 
-    cleaned = clean_text_locally(raw_text)
+    language = store.get("language", "English")
+    cleaned = clean_text_with_azure(raw_text, language=language)
     store["cleaned_text"] = cleaned
     store["redacted_count"] = cleaned.count("[REDACTED]")
     save_store(store)
@@ -565,7 +798,13 @@ def api_grade():
             total_max += max_marks
             continue
 
-        eval_res = evaluate_answer_locally(student_ans, ref_answer, rubric, max_marks, bloom_override=bloom_override)
+        eval_res = evaluate_answer_with_azure(
+            q_id, student_ans, ref_answer, rubric, max_marks,
+            subject=store.get("subject", "General"),
+            language=store.get("language", "English"),
+            bloom_override=bloom_override,
+            scoring_mode=store.get("scoring_mode", "azure_only"),
+        )
         total_marks += eval_res["marks"]
         total_max += max_marks
 
