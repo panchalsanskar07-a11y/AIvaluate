@@ -2,7 +2,7 @@
 AIvaluate — Simple Answer Script Evaluation (Local & Manual, No API Key Required)
 ================================================================================
 Simple 4-step workflow:
-  1. Extract text from student PDF using PyMuPDF
+  1. Extract text from student PDF using Azure Document Intelligence (Read mode)
   2. Clean & anonymize text locally (with optional manual edit)
   3. Parse answers question-by-question (Q1, Q2, ...)
   4. Evaluate locally using FAISS semantic similarity + keyword/rubric matching,
@@ -215,22 +215,11 @@ def extract_with_azure_doc_intel(filepath: str) -> str:
 
 
 def extract_text_from_pdf(filepath):
-    """Extract text via Azure Document Intelligence (Read mode) if configured, else PyMuPDF."""
+    """Extract text via Azure Document Intelligence (Read mode)."""
     ep, key = get_azure_doc_intel_config()
-    if ep and key:
-        az_text = extract_with_azure_doc_intel(filepath)
-        if az_text.strip():
-            return az_text
-
-    import pymupdf
-    doc = pymupdf.open(filepath)
-    pages = []
-    for page in doc:
-        text = page.get_text()
-        if text.strip():
-            pages.append(text.strip())
-    doc.close()
-    return "\n\n--- PAGE BREAK ---\n\n".join(pages)
+    if not ep or not key:
+        raise RuntimeError("Azure Document Intelligence endpoint and key are required.")
+    return extract_with_azure_doc_intel(filepath)
 
 
 def clean_text_locally(raw_text: str) -> str:
