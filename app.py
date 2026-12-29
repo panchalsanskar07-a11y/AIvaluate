@@ -288,17 +288,63 @@ def clean_text_with_azure(raw_text: str, language: str = "English") -> str:
         return resp.choices[0].message.content.strip()
     except Exception:
         return clean_text_locally(raw_text)
-def parse_questions(text: str) -> dict:
-    """Split cleaned text into {question_id: answer_text} supporting Q1, Q.1, Ans 1, Question 1, 1), 1., etc."""
-    pattern = (
+def _split_unnumbered_sections(text: str) -> list:
+    """Split unnumbered answer scripts into logical sections/paragraphs, ignoring headers & page numbers."""
+    cleaned_lines = []
+    for ln in text.replace("\r\n", "\n").split("\n"):
+        s = ln.strip()
+        if not s:
+            cleaned_lines.append("")
+            continue
+        if s == "--- PAGE BREAK ---":
+            cleaned_lines.append("")
+            continue
+        # Skip standalone page numbers or blank Name/Date header lines
+        if re.match(r"^\d{1,2}$", s):
+            continue
+        if re.match(r"^(?:name|date|roll\s*no\.?|seat\s*no\.?)\s*[:\-]?\s*(?:\[REDACTED\]|_+\s*)*$", s, re.IGNORECASE):
+            continue
+        if re.match(r"^name\s*[:\-].*date\s*[:\-]", s, re.IGNORECASE):
+            continue
+        cleaned_lines.append(s)
+
+    # Group into paragraph blocks separated by blank lines
+    blocks = []
+    cur = []
+    for ln in cleaned_lines:
+        if ln == "":
+            if cur:
+                blocks.append("\n".join(cur))
+                cur = []
+        else:
+            cur.append(ln)
+    if cur:
+        blocks.append("\n".join(cur))
+
+    # Merge short standalone heading blocks with their following body paragraph
+    merged = []
+    i = 0
+    while i < len(blocks):
+        blk = blocks[i]
+        is_heading = (len(blk) <= 80 and "\n" not in blk and not blk.endswith("."))
+        if is_heading and i + 1 < len(blocks):
+            merged.append(blk + "\n" + blocks[i + 1])
+            i += 2
+        else:
+            merged.append(blk)
+            i += 1
+    return [b for b in merged if len(b.strip()) >= 15]
+
+
+def parse_questions(text: str, refs: dict = None) -> dict:
+    """Split cleaned text into {question_id: answer_text} supporting Q1/Ans 1, numbered lists, and unnumbered sections."""
+    explicit_pattern = (
         r"(?:^|\n)\s*("
         r"(?:Q(?:uestion|ue)?\.?\s*(?:No\.?)?\s*|Ans(?:wer)?\.?\s*(?:No\.?)?\s*|A)"
         r"[-:\.]?\s*\d{1,2}(?:\s*\(?[a-z]\)?)?[\)\.\:\-]?"
-        r"|"
-        r"(?:[1-9]|[12]\d|30)\s*[\)\.\:]"
         r")(?=\s|$)"
     )
-    parts = re.split(pattern, text, flags=re.IGNORECASE)
+    parts = re.split(explicit_pattern, text, flags=re.IGNORECASE)
 
     answers = {}
     i = 1
@@ -314,15 +360,73 @@ def parse_questions(text: str) -> dict:
 
         answer_text = parts[i + 1].strip()
         if answer_text:
-            if q_label in answers:
-                answers[q_label] += "\n" + answer_text
-            else:
-                answers[q_label] = answer_text
+            answers[q_label] = (answers[q_label] + "\n" + answer_text) if q_label in answers else answer_text
         i += 2
 
-    if not answers and text.strip():
-        answers["Q1"] = text.strip()
+    if answers:
+        # Also check if bare numbered markers (e.g. 4., 7)) were mixed with Q1, Q2
+        mixed_pattern = (
+            r"(?:^|\n)\s*("
+            r"(?:Q(?:uestion|ue)?\.?\s*(?:No\.?)?\s*|Ans(?:wer)?\.?\s*(?:No\.?)?\s*|A)"
+            r"[-:\.]?\s*\d{1,2}(?:\s*\(?[a-z]\)?)?[\)\.\:\-]?"
+            r"|"
+            r"(?:[1-9]|[12]\d|30)\s*[\)\.\:]"
+            r")(?=\s|$)"
+        )
+        m_parts = re.split(mixed_pattern, text, flags=re.IGNORECASE)
+        if len(m_parts) > len(parts):
+            mixed = {}
+            k = 1
+            while k < len(m_parts) - 1:
+                mm = re.search(r"(\d{1,2})\s*\(?([a-z])?\)?", m_parts[k], re.IGNORECASE)
+                ql = f"Q{mm.group(1)}{(mm.group(2) or '').upper()}" if mm else "Q1"
+                at = m_parts[k + 1].strip()
+                if at:
+                    mixed[ql] = (mixed[ql] + "\n" + at) if ql in mixed else at
+                k += 2
+            first_lines = [v.splitlines()[0].strip() for v in mixed.values()]
+            if sum(1 for fl in first_lines if fl.endswith("?") and len(fl) < 90) < len(mixed) / 2:
+                return mixed
+        return answers
 
+    # Try numbered lines (1., 2), ...) only if they look like real multi-word answers (not short ? checklist items)
+    num_pattern = r"(?:^|\n)\s*((?:[1-9]|[12]\d|30)\s*[\)\.\:])(?=\s|$)"
+    num_parts = re.split(num_pattern, text)
+    if len(num_parts) >= 5:
+        candidate = {}
+        j = 1
+        while j < len(num_parts) - 1:
+            m = re.search(r"(\d{1,2})", num_parts[j])
+            q_label = f"Q{m.group(1)}" if m else "Q1"
+            ans = num_parts[j + 1].strip()
+            if ans:
+                candidate[q_label] = (candidate[q_label] + "\n" + ans) if q_label in candidate else ans
+            j += 2
+        # Reject short checklist items (e.g. 1. Are all words...? 2. Are numbers...?)
+        first_lines = [v.splitlines()[0].strip() for v in candidate.values()]
+        q_mark_count = sum(1 for fl in first_lines if fl.endswith("?") and len(fl) < 90)
+        avg_len = sum(len(v) for v in candidate.values()) / len(candidate)
+        if candidate and avg_len > 60 and q_mark_count < len(candidate) / 2:
+            return candidate
+
+    # Fallback for unnumbered handwritten/typed scripts: split by headings/paragraphs
+    sections = _split_unnumbered_sections(text)
+    if not sections:
+        return {"Q1": text.strip()} if text.strip() else {}
+
+    # If reference answers exist, align sections to configured Q_ids; otherwise Q1..Qn
+    configured_qids = [
+        q for q, r in (refs or {}).items()
+        if isinstance(r, dict) and r.get("ref_answer", "").strip()
+    ]
+    if configured_qids and len(sections) > 1:
+        for idx, sec in enumerate(sections):
+            q_label = configured_qids[idx] if idx < len(configured_qids) else f"Q{idx + 1}"
+            answers[q_label] = (answers[q_label] + "\n\n" + sec) if q_label in answers else sec
+        return answers
+
+    for idx, sec in enumerate(sections, start=1):
+        answers[f"Q{idx}"] = sec
     return answers
 
 
@@ -783,7 +887,8 @@ def api_parse():
     cleaned = store.get("cleaned_text", "")
     if not cleaned:
         return jsonify({"error": "No cleaned text. Run cleaning first."}), 400
-    answers = parse_questions(cleaned)
+    refs = store.get("references", DEFAULT_REFERENCES)
+    answers = parse_questions(cleaned, refs=refs)
     store["parsed_answers"] = answers
     save_store(store)
     return jsonify({"status": "ok", "answers": answers})
