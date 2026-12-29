@@ -84,9 +84,43 @@ def inject_sid():
         return {"current_sid": ""}
 
 
+def _get_redis():
+    """Return a Redis client if REDIS_URL is configured and reachable, else None."""
+    url = os.getenv("REDIS_URL", "").strip()
+    if not url:
+        return None
+    try:
+        import redis
+        return redis.from_url(url, decode_responses=True, socket_connect_timeout=2)
+    except Exception:
+        return None
+
+
+def _get_mongo_refs_collection():
+    """Return the MongoDB references collection if MONGODB_URI is configured, else None."""
+    uri = os.getenv("MONGODB_URI", "").strip()
+    if not uri:
+        return None
+    try:
+        from pymongo import MongoClient
+        client = MongoClient(uri, serverSelectionTimeoutMS=2000)
+        return client.get_database("aivaluate").get_collection("references")
+    except Exception:
+        return None
+
+
 def get_store():
-    """Return (and lazily create) the JSON-backed session store for this request."""
+    """Return (and lazily create) the session store (Redis if configured, else /tmp JSON)."""
     sid = get_sid()
+    r = _get_redis()
+    if r is not None:
+        try:
+            raw = r.get(f"aiv:{sid}")
+            if raw:
+                return json.loads(raw)
+        except Exception:
+            pass
+
     path = _store_path(sid)
     if os.path.exists(path):
         try:
@@ -98,8 +132,15 @@ def get_store():
 
 
 def save_store(store: dict):
-    """Persist the session store dict to /tmp."""
+    """Persist the session store dict to Redis (if configured) and /tmp."""
     sid = get_sid()
+    r = _get_redis()
+    if r is not None:
+        try:
+            r.setex(f"aiv:{sid}", 86400, json.dumps(store))
+        except Exception:
+            pass
+
     path = _store_path(sid)
     with open(path, "w") as f:
         json.dump(store, f)
@@ -727,6 +768,21 @@ def settings():
     )
 
 
+def _load_references(store: dict) -> dict:
+    """Load faculty reference answers from MongoDB (if configured), else session store / defaults."""
+    refs = store.get("references")
+    if refs is None:
+        col = _get_mongo_refs_collection()
+        if col is not None:
+            try:
+                doc = col.find_one({"_id": get_sid()})
+                if doc and isinstance(doc.get("references"), dict):
+                    refs = doc["references"]
+            except Exception:
+                pass
+    return refs if refs is not None else DEFAULT_REFERENCES
+
+
 @app.route("/references", methods=["GET", "POST"])
 def references():
     store = get_store()
@@ -754,10 +810,18 @@ def references():
             store["language"] = language
         store["references"] = new_refs
         save_store(store)
+
+        col = _get_mongo_refs_collection()
+        if col is not None:
+            try:
+                col.update_one({"_id": get_sid()}, {"$set": {"references": new_refs}}, upsert=True)
+            except Exception:
+                pass
+
         flash(f"Saved {len(new_refs)} reference answer(s).", "success")
         return redirect(url_for("references", sid=get_sid()))
 
-    refs = store.get("references", DEFAULT_REFERENCES)
+    refs = _load_references(store)
     return render_template(
         "references.html",
         references=refs,
@@ -887,7 +951,7 @@ def api_parse():
     cleaned = store.get("cleaned_text", "")
     if not cleaned:
         return jsonify({"error": "No cleaned text. Run cleaning first."}), 400
-    refs = store.get("references", DEFAULT_REFERENCES)
+    refs = _load_references(store)
     answers = parse_questions(cleaned, refs=refs)
     store["parsed_answers"] = answers
     save_store(store)
@@ -899,7 +963,7 @@ def api_grade():
     """Step 4: Evaluate each answer locally using FAISS + keyword/rubric matching."""
     store = get_store()
     answers = store.get("parsed_answers", {})
-    refs = store.get("references", DEFAULT_REFERENCES)
+    refs = _load_references(store)
 
     if not answers:
         return jsonify({"error": "No parsed answers. Run parsing first."}), 400
