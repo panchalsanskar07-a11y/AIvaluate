@@ -664,6 +664,29 @@ DEFAULT_REFERENCES = {
 
 # ── Routes ────────────────────────────────────────────────────
 
+@app.route("/api/health")
+def api_health():
+    """Diagnostic health check for Redis, MongoDB, and Azure (no secrets exposed)."""
+    status = {
+        "redis_env": bool(os.getenv("REDIS_URL", "").strip()),
+        "mongo_env": bool(os.getenv("MONGODB_URI", "").strip()),
+        "azure_doc_env": bool(os.getenv("AZURE_DOCUMENT_INTELLIGENCE_ENDPOINT") and os.getenv("AZURE_DOCUMENT_INTELLIGENCE_KEY")),
+        "redis_ok": False,
+        "mongo_ok": False,
+    }
+    try:
+        _get_redis().ping()
+        status["redis_ok"] = True
+    except Exception as e:
+        status["redis_err"] = str(e)
+    try:
+        _get_mongo_refs_collection().database.client.admin.command("ping")
+        status["mongo_ok"] = True
+    except Exception as e:
+        status["mongo_err"] = str(e)
+    return jsonify(status)
+
+
 @app.route("/")
 def index():
     return render_template("index.html")
