@@ -77,8 +77,13 @@ def _get_redis():
 
 
 def _get_mongo_refs_collection():
-    """Return the MongoDB references collection (MONGODB_URI is required)."""
-    uri = os.getenv("MONGODB_URI", "").strip()
+    """Return the MongoDB references collection (MONGODB_URI / MONGODB_URL / MONGO_URI required)."""
+    uri = (
+        os.getenv("MONGODB_URI")
+        or os.getenv("MONGODB_URL")
+        or os.getenv("MONGO_URI")
+        or ""
+    ).strip()
     if not uri:
         raise RuntimeError("MONGODB_URI environment variable is required for MongoDB reference storage.")
     from pymongo import MongoClient
@@ -669,7 +674,7 @@ def api_health():
     """Diagnostic health check for Redis, MongoDB, and Azure (no secrets exposed)."""
     status = {
         "redis_env": bool(os.getenv("REDIS_URL", "").strip()),
-        "mongo_env": bool(os.getenv("MONGODB_URI", "").strip()),
+        "mongo_env": bool((os.getenv("MONGODB_URI") or os.getenv("MONGODB_URL") or os.getenv("MONGO_URI") or "").strip()),
         "azure_doc_env": bool(os.getenv("AZURE_DOCUMENT_INTELLIGENCE_ENDPOINT") and os.getenv("AZURE_DOCUMENT_INTELLIGENCE_KEY")),
         "redis_ok": False,
         "mongo_ok": False,
