@@ -9,7 +9,7 @@ Simple 4-step workflow:
      plus manual faculty mark entry & validation metrics (MAE, RMSE, PCC).
 """
 
-import os, re, json, uuid, math, shutil, time
+import os, re, json, uuid, math, time, base64, io
 import urllib.request, urllib.error
 from pathlib import Path
 
@@ -34,25 +34,8 @@ app.config["SESSION_COOKIE_SECURE"] = os.getenv("FLASK_ENV") != "development"
 app.config["SESSION_COOKIE_HTTPONLY"] = True
 os.makedirs(app.config["UPLOAD_FOLDER"], exist_ok=True)
 
-# ── Persistent session store backed by /tmp files ─────────────
-_TMP_STORE = (
-    os.path.join(os.getenv("TEMP", os.getenv("TMP", "/tmp")), "aiv_sessions")
-    if os.name == "nt"
-    else "/tmp/aiv_sessions"
-)
-os.makedirs(_TMP_STORE, exist_ok=True)
-
+# ── Redis + MongoDB Storage ───────────────────────────────────
 ALLOWED_EXTENSIONS = {"pdf"}
-
-
-def _store_path(sid: str) -> str:
-    safe = re.sub(r"[^0-9a-f]", "", sid)[:64]
-    return os.path.join(_TMP_STORE, f"{safe}.json")
-
-
-def _pdf_path(sid: str) -> str:
-    safe = re.sub(r"[^0-9a-f]", "", sid)[:64]
-    return os.path.join(_TMP_STORE, f"{safe}.pdf")
 
 
 def get_sid() -> str:
@@ -85,65 +68,35 @@ def inject_sid():
 
 
 def _get_redis():
-    """Return a Redis client if REDIS_URL is configured and reachable, else None."""
+    """Return a Redis client (REDIS_URL is required)."""
     url = os.getenv("REDIS_URL", "").strip()
     if not url:
-        return None
-    try:
-        import redis
-        return redis.from_url(url, decode_responses=True, socket_connect_timeout=2)
-    except Exception:
-        return None
+        raise RuntimeError("REDIS_URL environment variable is required for Redis session storage.")
+    import redis
+    return redis.from_url(url, decode_responses=True, socket_connect_timeout=5)
 
 
 def _get_mongo_refs_collection():
-    """Return the MongoDB references collection if MONGODB_URI is configured, else None."""
+    """Return the MongoDB references collection (MONGODB_URI is required)."""
     uri = os.getenv("MONGODB_URI", "").strip()
     if not uri:
-        return None
-    try:
-        from pymongo import MongoClient
-        client = MongoClient(uri, serverSelectionTimeoutMS=2000)
-        return client.get_database("aivaluate").get_collection("references")
-    except Exception:
-        return None
+        raise RuntimeError("MONGODB_URI environment variable is required for MongoDB reference storage.")
+    from pymongo import MongoClient
+    client = MongoClient(uri, serverSelectionTimeoutMS=5000)
+    return client.get_database("aivaluate").get_collection("references")
 
 
 def get_store():
-    """Return (and lazily create) the session store (Redis if configured, else /tmp JSON)."""
+    """Return the session store from Redis."""
     sid = get_sid()
-    r = _get_redis()
-    if r is not None:
-        try:
-            raw = r.get(f"aiv:{sid}")
-            if raw:
-                return json.loads(raw)
-        except Exception:
-            pass
-
-    path = _store_path(sid)
-    if os.path.exists(path):
-        try:
-            with open(path) as f:
-                return json.load(f)
-        except Exception:
-            pass
-    return {}
+    raw = _get_redis().get(f"aiv:{sid}")
+    return json.loads(raw) if raw else {}
 
 
 def save_store(store: dict):
-    """Persist the session store dict to Redis (if configured) and /tmp."""
+    """Persist the session store dict to Redis (24h TTL)."""
     sid = get_sid()
-    r = _get_redis()
-    if r is not None:
-        try:
-            r.setex(f"aiv:{sid}", 86400, json.dumps(store))
-        except Exception:
-            pass
-
-    path = _store_path(sid)
-    with open(path, "w") as f:
-        json.dump(store, f)
+    _get_redis().setex(f"aiv:{sid}", 86400, json.dumps(store))
 
 
 # ── FAISS + Sentence-Transformers (lazy, optional) ────────────
@@ -769,18 +722,12 @@ def settings():
 
 
 def _load_references(store: dict) -> dict:
-    """Load faculty reference answers from MongoDB (if configured), else session store / defaults."""
-    refs = store.get("references")
-    if refs is None:
-        col = _get_mongo_refs_collection()
-        if col is not None:
-            try:
-                doc = col.find_one({"_id": get_sid()})
-                if doc and isinstance(doc.get("references"), dict):
-                    refs = doc["references"]
-            except Exception:
-                pass
-    return refs if refs is not None else DEFAULT_REFERENCES
+    """Load faculty reference answers from MongoDB."""
+    col = _get_mongo_refs_collection()
+    doc = col.find_one({"_id": get_sid()})
+    if doc and isinstance(doc.get("references"), dict):
+        return doc["references"]
+    return DEFAULT_REFERENCES
 
 
 @app.route("/references", methods=["GET", "POST"])
@@ -808,17 +755,12 @@ def references():
             store["subject"] = subject
         if language:
             store["language"] = language
-        store["references"] = new_refs
         save_store(store)
 
         col = _get_mongo_refs_collection()
-        if col is not None:
-            try:
-                col.update_one({"_id": get_sid()}, {"$set": {"references": new_refs}}, upsert=True)
-            except Exception:
-                pass
+        col.update_one({"_id": get_sid()}, {"$set": {"references": new_refs}}, upsert=True)
 
-        flash(f"Saved {len(new_refs)} reference answer(s).", "success")
+        flash(f"Saved {len(new_refs)} reference answer(s) to MongoDB.", "success")
         return redirect(url_for("references", sid=get_sid()))
 
     refs = _load_references(store)
@@ -852,10 +794,8 @@ def upload():
         store = get_store()
         store["last_filename"] = filename
         sid = get_sid()
-        try:
-            shutil.copyfile(filepath, _pdf_path(sid))
-        except OSError:
-            pass
+        with open(filepath, "rb") as pf:
+            _get_redis().setex(f"aiv:pdf:{sid}", 3600, base64.b64encode(pf.read()).decode("ascii"))
         try:
             raw_text = extract_text_from_pdf(filepath)
             store["raw_text_cached"] = raw_text
@@ -890,16 +830,16 @@ def process():
 
 @app.route("/api/pdf")
 def api_pdf():
-    """Serve the uploaded PDF to the browser for client-side Tesseract.js OCR."""
-    path = _pdf_path(get_sid())
-    if not os.path.exists(path):
-        return jsonify({"error": "PDF not found"}), 404
-    return send_file(path, mimetype="application/pdf")
+    """Serve the uploaded PDF from Redis to the browser for client-side Tesseract.js OCR."""
+    b64 = _get_redis().get(f"aiv:pdf:{get_sid()}")
+    if not b64:
+        return jsonify({"error": "PDF not found in Redis"}), 404
+    return send_file(io.BytesIO(base64.b64decode(b64)), mimetype="application/pdf")
 
 
 @app.route("/api/extract", methods=["POST"])
 def api_extract():
-    """Step 1: Extract text from PDF via PyMuPDF."""
+    """Step 1: Extract text from PDF."""
     store = get_store()
     last_upload = store.get("last_upload")
     if not last_upload:
@@ -920,7 +860,7 @@ def api_extract():
             "raw_text": raw_text,
             "total_chars": len(raw_text),
             "ocr_error": store.get("ocr_error"),
-            "has_pdf": os.path.exists(_pdf_path(get_sid())),
+            "has_pdf": bool(_get_redis().exists(f"aiv:pdf:{get_sid()}")),
         })
     except Exception as e:
         return jsonify({"error": str(e)}), 500
