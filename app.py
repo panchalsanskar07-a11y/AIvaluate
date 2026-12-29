@@ -168,25 +168,37 @@ def extract_with_azure_doc_intel(filepath: str) -> str:
     with open(filepath, "rb") as f:
         pdf_bytes = f.read()
 
-    analyze_url = (
-        f"{endpoint}/documentintelligence/documentModels/prebuilt-read:analyze"
-        f"?api-version=2024-11-30"
-    )
-    req = urllib.request.Request(
-        analyze_url,
-        data=pdf_bytes,
-        method="POST",
-        headers={
-            "Content-Type": "application/pdf",
-            "Ocp-Apim-Subscription-Key": key,
-        },
-    )
-    with urllib.request.urlopen(req, timeout=30) as resp:
-        op_url = resp.headers.get("Operation-Location")
+    op_url = None
+    last_err = None
+    for path in (
+        "/documentintelligence/documentModels/prebuilt-read:analyze?api-version=2024-11-30",
+        "/formrecognizer/documentModels/prebuilt-read:analyze?api-version=2023-07-31",
+    ):
+        try:
+            req = urllib.request.Request(
+                f"{endpoint}{path}",
+                data=pdf_bytes,
+                method="POST",
+                headers={
+                    "Content-Type": "application/pdf",
+                    "Ocp-Apim-Subscription-Key": key,
+                },
+            )
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                op_url = resp.headers.get("Operation-Location")
+            if op_url:
+                break
+        except urllib.error.HTTPError as e:
+            last_err = RuntimeError(f"Azure OCR HTTP {e.code}: {e.read().decode('utf-8', 'ignore')[:200]}")
+            if e.code in (400, 404):
+                continue
+            raise last_err
     if not op_url:
+        if last_err:
+            raise last_err
         return ""
 
-    for _ in range(30):
+    for _ in range(45):
         time.sleep(1.0)
         poll_req = urllib.request.Request(op_url, headers={"Ocp-Apim-Subscription-Key": key})
         with urllib.request.urlopen(poll_req, timeout=20) as poll_resp:
@@ -212,12 +224,9 @@ def extract_text_from_pdf(filepath):
     """Extract text via Azure Document Intelligence (Read mode) if configured, else PyMuPDF."""
     ep, key = get_azure_doc_intel_config()
     if ep and key:
-        try:
-            az_text = extract_with_azure_doc_intel(filepath)
-            if az_text.strip():
-                return az_text
-        except Exception:
-            pass
+        az_text = extract_with_azure_doc_intel(filepath)
+        if az_text.strip():
+            return az_text
 
     import pymupdf
     doc = pymupdf.open(filepath)
@@ -280,18 +289,35 @@ def clean_text_with_azure(raw_text: str, language: str = "English") -> str:
     except Exception:
         return clean_text_locally(raw_text)
 def parse_questions(text: str) -> dict:
-    pattern = r"(?:^|\n)\s*(Q\.?\s*\d+[a-z]?[\.\)\:]?)"
+    """Split cleaned text into {question_id: answer_text} supporting Q1, Q.1, Ans 1, Question 1, 1), 1., etc."""
+    pattern = (
+        r"(?:^|\n)\s*("
+        r"(?:Q(?:uestion|ue)?\.?\s*(?:No\.?)?\s*|Ans(?:wer)?\.?\s*(?:No\.?)?\s*|A)"
+        r"[-:\.]?\s*\d{1,2}(?:\s*\(?[a-z]\)?)?[\)\.\:\-]?"
+        r"|"
+        r"(?:[1-9]|[12]\d|30)\s*[\)\.\:]"
+        r")(?=\s|$)"
+    )
     parts = re.split(pattern, text, flags=re.IGNORECASE)
 
     answers = {}
     i = 1
     while i < len(parts) - 1:
-        q_label = re.sub(r"[^0-9a-zA-Z]", "", parts[i]).upper()
-        if not q_label.startswith("Q"):
-            q_label = "Q" + q_label
+        raw_marker = parts[i]
+        m = re.search(r"(\d{1,2})\s*\(?([a-z])?\)?", raw_marker, re.IGNORECASE)
+        if m:
+            num = m.group(1)
+            sub = (m.group(2) or "").upper()
+            q_label = f"Q{num}{sub}"
+        else:
+            q_label = "Q1"
+
         answer_text = parts[i + 1].strip()
         if answer_text:
-            answers[q_label] = answer_text
+            if q_label in answers:
+                answers[q_label] += "\n" + answer_text
+            else:
+                answers[q_label] = answer_text
         i += 2
 
     if not answers and text.strip():
@@ -666,8 +692,10 @@ def upload():
             raw_text = extract_text_from_pdf(filepath)
             store["raw_text_cached"] = raw_text
             store["raw_text"] = None
-        except Exception:
-            store["raw_text_cached"] = None
+            store["ocr_error"] = None
+        except Exception as e:
+            store["raw_text_cached"] = ""
+            store["ocr_error"] = str(e)
         finally:
             try:
                 os.remove(filepath)
@@ -721,8 +749,9 @@ def api_extract():
         save_store(store)
         return jsonify({
             "status": "ok",
-            "raw_text": raw_text[:5000],
+            "raw_text": raw_text,
             "total_chars": len(raw_text),
+            "ocr_error": store.get("ocr_error"),
             "has_pdf": os.path.exists(_pdf_path(get_sid())),
         })
     except Exception as e:

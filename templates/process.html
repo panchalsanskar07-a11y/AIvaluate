@@ -211,6 +211,9 @@ async function runExtract() {
   }
   box.value = d.raw_text || '';
   document.getElementById('b1').disabled=false;
+  if (d.ocr_error && !box.value.trim()) {
+    box.placeholder = 'Azure OCR notice: ' + d.ocr_error + ' — Falling back to Browser OCR or manual paste.';
+  }
   if (box.value.trim().length < 20 && d.has_pdf) {
     return await runBrowserOCR();
   }
