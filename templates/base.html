@@ -509,6 +509,120 @@
     }
     select { cursor: pointer; }
 
+    /* ── Custom Sleek Dropdown (.cselect) ── */
+    .cselect {
+      position: relative;
+      width: 100%;
+      margin-bottom: 1rem;
+    }
+    .cselect.no-mb { margin-bottom: 0; }
+    .cselect-native {
+      position: absolute !important;
+      width: 1px !important;
+      height: 1px !important;
+      opacity: 0 !important;
+      pointer-events: none !important;
+      margin: 0 !important;
+      padding: 0 !important;
+    }
+    .cselect-btn {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 9px 12px;
+      background: var(--white);
+      border: 1px solid var(--border-mid);
+      border-radius: var(--r-sm);
+      color: var(--ink);
+      font-size: 0.875rem;
+      font-family: inherit;
+      font-weight: 450;
+      text-align: left;
+      cursor: pointer;
+      transition:
+        border-color var(--t0) var(--out),
+        box-shadow   var(--t0) var(--out),
+        background   var(--t0) var(--out);
+    }
+    .cselect-btn:hover { border-color: var(--border-strong); background: var(--gray-50); }
+    .cselect.open .cselect-btn {
+      border-color: var(--ink);
+      box-shadow: 0 0 0 3px rgba(15,15,15,.09);
+    }
+    [data-theme="dark"] .cselect.open .cselect-btn {
+      box-shadow: 0 0 0 3px rgba(244,244,245,.12);
+    }
+    .cselect-arrow {
+      width: 15px; height: 15px;
+      color: var(--ink-3);
+      flex-shrink: 0;
+      transition: transform var(--t2) var(--out);
+    }
+    .cselect.open .cselect-arrow { transform: rotate(180deg); color: var(--ink); }
+    .cselect-menu {
+      position: absolute;
+      top: calc(100% + 6px);
+      left: 0; right: 0;
+      z-index: 300;
+      max-height: 250px;
+      overflow-y: auto;
+      padding: 5px;
+      background: var(--surface);
+      border: 1px solid var(--border-mid);
+      border-radius: var(--r-md);
+      box-shadow: var(--sh-lg);
+      opacity: 0;
+      transform: translateY(-6px) scale(0.98);
+      transform-origin: top center;
+      pointer-events: none;
+      scrollbar-width: thin;
+      scrollbar-color: var(--gray-300) transparent;
+      transition:
+        opacity   var(--t1) var(--out),
+        transform var(--t2) var(--out);
+    }
+    .cselect.open .cselect-menu {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+      pointer-events: auto;
+    }
+    .cselect-opt {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 10px;
+      border: none;
+      border-radius: 7px;
+      background: transparent;
+      color: var(--ink-2);
+      font-size: 0.84rem;
+      font-family: inherit;
+      text-align: left;
+      cursor: pointer;
+      transition: background var(--t0) var(--out), color var(--t0) var(--out);
+    }
+    .cselect-opt:hover {
+      background: var(--gray-100);
+      color: var(--ink);
+    }
+    .cselect-opt.selected {
+      background: var(--gray-100);
+      color: var(--ink);
+      font-weight: 600;
+    }
+    .cselect-check {
+      width: 14px; height: 14px;
+      color: var(--ink);
+      opacity: 0;
+      flex-shrink: 0;
+    }
+    .cselect-opt.selected .cselect-check { opacity: 1; }
+    .card.has-open-select { z-index: 50; position: relative; }
+
     /* ════════════════════════════════════════════
        BUTTONS
     ════════════════════════════════════════════ */
@@ -1176,6 +1290,79 @@
     btn.appendChild(r);
     r.addEventListener('animationend', () => r.remove());
   });
+
+  /* ── Custom Sleek Dropdown Enhancer ── */
+  function closeAllSelects(except = null) {
+    document.querySelectorAll('.cselect.open').forEach(el => {
+      if (el !== except) {
+        el.classList.remove('open');
+        const c = el.closest('.card');
+        if (c) c.classList.remove('has-open-select');
+      }
+    });
+  }
+
+  function enhanceSelect(sel) {
+    if (sel.dataset.enhanced) return;
+    sel.dataset.enhanced = '1';
+
+    const wrap = document.createElement('div');
+    wrap.className = 'cselect' + (sel.style.marginBottom === '0px' || sel.style.marginBottom === '0' ? ' no-mb' : '');
+    sel.parentNode.insertBefore(wrap, sel);
+    sel.classList.add('cselect-native');
+    wrap.appendChild(sel);
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'cselect-btn';
+    const labelSpan = document.createElement('span');
+    labelSpan.textContent = sel.options[sel.selectedIndex] ? sel.options[sel.selectedIndex].text : '';
+    const arrow = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    arrow.setAttribute('viewBox', '0 0 24 24');
+    arrow.setAttribute('fill', 'none');
+    arrow.setAttribute('stroke', 'currentColor');
+    arrow.setAttribute('stroke-width', '2');
+    arrow.setAttribute('class', 'cselect-arrow');
+    arrow.innerHTML = '<path stroke-linecap="round" stroke-linejoin="round" d="M6 9l6 6 6-6"/>';
+    btn.append(labelSpan, arrow);
+
+    const menu = document.createElement('div');
+    menu.className = 'cselect-menu';
+
+    Array.from(sel.options).forEach((opt, idx) => {
+      const item = document.createElement('button');
+      item.type = 'button';
+      item.className = 'cselect-opt' + (idx === sel.selectedIndex ? ' selected' : '');
+      item.innerHTML = `<span>${opt.text}</span><svg class="cselect-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>`;
+      item.addEventListener('click', () => {
+        sel.selectedIndex = idx;
+        sel.dispatchEvent(new Event('change', { bubbles: true }));
+        labelSpan.textContent = opt.text;
+        menu.querySelectorAll('.cselect-opt').forEach((o, i) => o.classList.toggle('selected', i === idx));
+        closeAllSelects();
+      });
+      menu.appendChild(item);
+    });
+
+    btn.addEventListener('click', e => {
+      e.stopPropagation();
+      const willOpen = !wrap.classList.contains('open');
+      closeAllSelects(wrap);
+      wrap.classList.toggle('open', willOpen);
+      const card = wrap.closest('.card');
+      if (card) card.classList.toggle('has-open-select', willOpen);
+    });
+
+    wrap.append(btn, menu);
+  }
+
+  function enhanceAllSelects() {
+    document.querySelectorAll('select:not([data-enhanced])').forEach(enhanceSelect);
+  }
+  enhanceAllSelects();
+  new MutationObserver(enhanceAllSelects).observe(document.body, { childList: true, subtree: true });
+  document.addEventListener('click', () => closeAllSelects());
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') closeAllSelects(); });
   </script>
   {% block scripts %}{% endblock %}
 </body>
