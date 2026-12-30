@@ -337,7 +337,7 @@ def clean_text_with_azure(raw_text: str, language: str = "English") -> str:
             cleaned_chunks.append(clean_text_locally(chunk))
     return "\n\n".join(cleaned_chunks)
 def _split_unnumbered_sections(text: str) -> list:
-    """Split unnumbered answer scripts into logical sections/paragraphs, ignoring headers & page numbers."""
+    """Split unnumbered answer scripts into logical sections/paragraphs, even when OCR has no blank lines."""
     cleaned_lines = []
     for ln in text.replace("\r\n", "\n").split("\n"):
         s = ln.strip()
@@ -347,7 +347,6 @@ def _split_unnumbered_sections(text: str) -> list:
         if s == "--- PAGE BREAK ---":
             cleaned_lines.append("")
             continue
-        # Skip standalone page numbers or blank Name/Date header lines
         if re.match(r"^\d{1,2}$", s):
             continue
         if re.match(r"^(?:name|date|roll\s*no\.?|seat\s*no\.?)\s*[:\-]?\s*(?:\[REDACTED\]|_+\s*)*$", s, re.IGNORECASE):
@@ -356,27 +355,49 @@ def _split_unnumbered_sections(text: str) -> list:
             continue
         cleaned_lines.append(s)
 
-    # Group into paragraph blocks separated by blank lines
-    blocks = []
+    # First group by blank lines if present; if a block has multiple heading-started sections
+    # (common in Azure Read OCR which joins lines with single \n), split at heading lines too.
+    sections = []
     cur = []
-    for ln in cleaned_lines:
+    for idx, ln in enumerate(cleaned_lines):
         if ln == "":
             if cur:
-                blocks.append("\n".join(cur))
+                sections.append("\n".join(cur))
                 cur = []
+            continue
+
+        prev = cur[-1] if cur else ""
+        prev_ended_sentence = bool(prev) and (prev.endswith((".", "?", "!", ":")) or len(prev) < 40)
+        is_labeled_note = bool(re.match(r"^(?:short\s+note|note|final\s+observation|observation|experiment|conclusion|summary)\s*[:\-]", ln, re.IGNORECASE))
+        is_short_heading = (
+            len(ln) <= 65
+            and not re.match(r"^[\d•\-\*]", ln)
+            and not ln.endswith((".", ",", ";"))
+            and "=" not in ln
+            and (ln.endswith(("?", ":")) or len(ln.split()) <= 7)
+        )
+
+        if cur and (is_labeled_note or (is_short_heading and prev_ended_sentence)):
+            # Avoid splitting consecutive short heading lines (e.g. duplicate title at top of page)
+            if len(cur) == 1 and len(cur[0]) <= 65 and not cur[0].endswith((".", "?", "!")):
+                cur.append(ln)
+            else:
+                sections.append("\n".join(cur))
+                cur = [ln]
         else:
             cur.append(ln)
-    if cur:
-        blocks.append("\n".join(cur))
 
-    # Merge short standalone heading blocks with their following body paragraph
+    if cur:
+        sections.append("\n".join(cur))
+
+    # Merge any remaining standalone heading-only block with the following body block
     merged = []
     i = 0
-    while i < len(blocks):
-        blk = blocks[i]
+    while i < len(sections):
+        blk = sections[i]
         is_heading = (len(blk) <= 80 and "\n" not in blk and not blk.endswith("."))
-        if is_heading and i + 1 < len(blocks):
-            merged.append(blk + "\n" + blocks[i + 1])
+        if is_heading and i + 1 < len(sections):
+            merged.append(blk + "\n" + sections[i + 1])
             i += 2
         else:
             merged.append(blk)
