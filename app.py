@@ -372,9 +372,9 @@ def _split_unnumbered_sections(text: str) -> list:
         is_short_heading = (
             len(ln) <= 65
             and not re.match(r"^[\d•\-\*]", ln)
-            and not ln.endswith((".", ",", ";"))
+            and not ln.endswith((".", ",", ";", ":"))
             and "=" not in ln
-            and (ln.endswith(("?", ":")) or len(ln.split()) <= 7)
+            and (ln.endswith("?") or len(ln.split()) <= 7)
         )
 
         if cur and (is_labeled_note or (is_short_heading and prev_ended_sentence)):
