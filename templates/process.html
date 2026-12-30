@@ -38,6 +38,7 @@
     <div class="dots"><span></span><span></span><span></span></div>
     <span id="st1-msg">Extracting PDF text…</span>
   </div>
+  <div id="ocr-notice" class="alert alert-info mt hidden"></div>
   <textarea id="manual-raw" rows="6" class="mt hidden" placeholder="Extracted text appears here — you can also paste or edit text manually before Step 2…"></textarea>
 </div>
 
@@ -142,7 +143,15 @@ function loadScript(src) {
   });
 }
 
-async function runBrowserOCR() {
+function showOcrNotice(text) {
+  const el = document.getElementById('ocr-notice');
+  if (!el) return;
+  if (!text) { el.classList.add('hidden'); el.textContent = ''; return; }
+  el.textContent = text;
+  el.classList.remove('hidden');
+}
+
+async function runBrowserOCR(startPage = 1, existingText = '') {
   const msg = document.getElementById('st1-msg');
   const box = document.getElementById('manual-raw');
   const btn = document.getElementById('b1');
@@ -161,10 +170,10 @@ async function runBrowserOCR() {
     if (!pdfResp.ok) throw new Error('Could not load PDF for browser OCR.');
     const buf = await pdfResp.arrayBuffer();
     const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
-    const total = Math.min(pdf.numPages, 10);
+    const total = pdf.numPages;
     const pagesText = [];
 
-    for (let p = 1; p <= total; p++) {
+    for (let p = startPage; p <= total; p++) {
       msg.textContent = `Running browser OCR (Page ${p} of ${total})…`;
       const page = await pdf.getPage(p);
       const viewport = page.getViewport({ scale: 2.0 });
@@ -178,7 +187,14 @@ async function runBrowserOCR() {
       }
     }
 
-    box.value = pagesText.join('\n\n--- PAGE BREAK ---\n\n');
+    const extraText = pagesText.join('\n\n--- PAGE BREAK ---\n\n');
+    if (startPage > 1 && existingText.trim()) {
+      box.value = extraText ? (existingText.trim() + '\n\n--- PAGE BREAK ---\n\n' + extraText) : existingText;
+      showOcrNotice(`Azure Free (F0) extracted pages 1–${startPage - 1}; Browser OCR extracted remaining pages ${startPage}–${total}.`);
+    } else {
+      box.value = extraText;
+      if (total > 0) showOcrNotice(`Browser OCR extracted ${total} page(s).`);
+    }
     if (!box.value.trim()) {
       box.placeholder = 'Browser OCR found no readable text. You can paste/type the text manually here.';
     }
@@ -196,6 +212,7 @@ async function runBrowserOCR() {
 }
 
 async function runExtract() {
+  showOcrNotice('');
   document.getElementById('st1-msg').textContent = 'Extracting PDF text…';
   show('st1'); setRunning('c1',true);
   document.getElementById('b1').disabled=true;
@@ -215,7 +232,24 @@ async function runExtract() {
     box.placeholder = 'Azure OCR notice: ' + d.ocr_error + ' — Falling back to Browser OCR or manual paste.';
   }
   if (box.value.trim().length < 20 && d.has_pdf) {
-    return await runBrowserOCR();
+    return await runBrowserOCR(1, '');
+  }
+  if (d.has_pdf && d.missing_pages > 0 && d.pages_extracted > 0) {
+    return await runBrowserOCR(d.pages_extracted + 1, box.value);
+  }
+  // Client-side check if server couldn't count pages and Azure F0 stopped at <= 2 pages
+  if (d.has_pdf && (!d.pdf_page_count || d.pdf_page_count <= 0) && d.pages_extracted > 0 && d.pages_extracted <= 2) {
+    try {
+      await loadScript('https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js');
+      pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js';
+      const pdfResp = await fetch('/api/pdf?sid=' + encodeURIComponent(SID), { credentials: 'same-origin' });
+      if (pdfResp.ok) {
+        const pdf = await pdfjsLib.getDocument({ data: await pdfResp.arrayBuffer() }).promise;
+        if (pdf.numPages > d.pages_extracted) {
+          return await runBrowserOCR(d.pages_extracted + 1, box.value);
+        }
+      }
+    } catch (_) {}
   }
   show('manual-raw'); revealCard('c2'); setStep(2);
   return Boolean(box.value.trim());

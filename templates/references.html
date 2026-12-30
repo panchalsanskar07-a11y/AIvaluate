@@ -98,19 +98,17 @@
 
 {% block scripts %}
 <script>
-let n = document.querySelectorAll('.q-block').length;
-
-function removeBlock(btn) {
-  const block = btn.closest('.q-block');
-  block.style.transition = 'opacity .2s ease, transform .2s ease';
-  block.style.opacity = '0';
-  block.style.transform = 'scale(.97) translateY(-4px)';
-  setTimeout(() => block.remove(), 220);
+function nextQuestionId() {
+  let maxN = 0;
+  document.querySelectorAll('.q-block input[name="q_id"]').forEach(inp => {
+    const m = String(inp.value || '').match(/(\d+)/);
+    if (m) maxN = Math.max(maxN, parseInt(m[1], 10));
+  });
+  return 'Q' + (maxN + 1);
 }
 
 function addQ() {
-  n++;
-  const id = 'Q' + n;
+  const id = nextQuestionId();
   const div = document.createElement('div');
   div.className = 'card q-block';
   div.innerHTML = `

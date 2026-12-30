@@ -158,11 +158,27 @@ def allowed_file(filename):
     return "." in filename and filename.rsplit(".", 1)[1].lower() in ALLOWED_EXTENSIONS
 
 
-def extract_with_azure_doc_intel(filepath: str) -> str:
-    """Extract text (printed + handwritten) in Read mode via Microsoft Azure Document Intelligence REST API."""
+def count_pdf_pages(filepath: str) -> int:
+    """Count total pages in a PDF using pypdf, with a regex fallback."""
+    try:
+        from pypdf import PdfReader
+        return len(PdfReader(filepath).pages)
+    except Exception:
+        pass
+    try:
+        with open(filepath, "rb") as f:
+            data = f.read()
+        count = len(re.findall(rb"/Type\s*/Page[^s]", data))
+        return count if count > 0 else 0
+    except Exception:
+        return 0
+
+
+def extract_with_azure_doc_intel(filepath: str):
+    """Extract text (printed + handwritten) in Read mode via Azure Document Intelligence. Returns (text, pages_extracted)."""
     endpoint, key = get_azure_doc_intel_config()
     if not endpoint or not key:
-        return ""
+        return "", 0
 
     with open(filepath, "rb") as f:
         pdf_bytes = f.read()
@@ -195,9 +211,9 @@ def extract_with_azure_doc_intel(filepath: str) -> str:
     if not op_url:
         if last_err:
             raise last_err
-        return ""
+        return "", 0
 
-    for _ in range(45):
+    for _ in range(60):
         time.sleep(1.0)
         poll_req = urllib.request.Request(op_url, headers={"Ocp-Apim-Subscription-Key": key})
         with urllib.request.urlopen(poll_req, timeout=20) as poll_resp:
@@ -212,15 +228,16 @@ def extract_with_azure_doc_intel(filepath: str) -> str:
                     if lines:
                         page_texts.append("\n".join(lines))
                 if page_texts:
-                    return "\n\n--- PAGE BREAK ---\n\n".join(page_texts)
-            return result.get("analyzeResult", {}).get("content", "")
+                    return "\n\n--- PAGE BREAK ---\n\n".join(page_texts), len(pages)
+            content = result.get("analyzeResult", {}).get("content", "")
+            return content, (len(pages) if pages else (1 if content.strip() else 0))
         if status == "failed":
             raise RuntimeError("Azure Document Intelligence Read analysis failed.")
     raise TimeoutError("Azure Document Intelligence Read analysis timed out.")
 
 
 def extract_text_from_pdf(filepath):
-    """Extract text via Azure Document Intelligence (Read mode)."""
+    """Extract text via Azure Document Intelligence (Read mode). Returns (text, pages_extracted)."""
     ep, key = get_azure_doc_intel_config()
     if not ep or not key:
         raise RuntimeError("Azure Document Intelligence endpoint and key are required.")
@@ -247,35 +264,78 @@ def clean_text_locally(raw_text: str) -> str:
     return text.strip()
 
 
+def _split_text_for_cleaning(text: str, max_chars: int = 6000) -> list:
+    """Split long OCR text into chunks on page-break or paragraph boundaries without truncating."""
+    if len(text) <= max_chars:
+        return [text]
+    segments = text.split("\n\n--- PAGE BREAK ---\n\n")
+    chunks = []
+    cur = []
+    cur_len = 0
+    for seg in segments:
+        if len(seg) > max_chars:
+            if cur:
+                chunks.append("\n\n".join(cur))
+                cur, cur_len = [], 0
+            paras = seg.split("\n\n")
+            p_cur, p_len = [], 0
+            for p in paras:
+                if p_len + len(p) + 2 > max_chars and p_cur:
+                    chunks.append("\n\n".join(p_cur))
+                    p_cur, p_len = [], 0
+                if len(p) > max_chars:
+                    for start in range(0, len(p), max_chars):
+                        chunks.append(p[start:start + max_chars])
+                else:
+                    p_cur.append(p)
+                    p_len += len(p) + 2
+            if p_cur:
+                chunks.append("\n\n".join(p_cur))
+        elif cur_len + len(seg) + 4 > max_chars and cur:
+            chunks.append("\n\n".join(cur))
+            cur = [seg]
+            cur_len = len(seg)
+        else:
+            cur.append(seg)
+            cur_len += len(seg) + 4
+    if cur:
+        chunks.append("\n\n".join(cur))
+    return chunks
+
+
 def clean_text_with_azure(raw_text: str, language: str = "English") -> str:
-    """Clean OCR text and anonymize identifiers via Azure OpenAI (falls back to local cleanup)."""
+    """Clean OCR text and anonymize identifiers via Azure OpenAI in chunks (falls back to local cleanup)."""
     client, deployment = get_azure_client()
     if client is None:
         return clean_text_locally(raw_text)
 
     lang_note = f"The script is in {language}; preserve that language accurately.\n" if language and language != "English" else ""
-    prompt = (
-        "You are an OCR post-processor for scanned student answer scripts.\n"
-        f"{lang_note}"
-        "Given the raw OCR text below:\n"
-        "1. Fix obvious spelling and punctuation errors caused by OCR.\n"
-        "2. Improve spacing and formatting.\n"
-        "3. Replace any personal identifiers (names, roll numbers, seat numbers) with [REDACTED].\n"
-        "4. Preserve the student's intended meaning exactly.\n"
-        "5. Keep question numbers (e.g. Q1, Q2) intact.\n\n"
-        "Return ONLY the cleaned text, nothing else.\n\n"
-        "--- RAW OCR TEXT ---\n" + raw_text[:12000]
-    )
-    try:
-        resp = client.chat.completions.create(
-            model=deployment,
-            messages=[{"role": "user", "content": prompt}],
-            temperature=0.1,
-            max_tokens=4096,
+    chunks = _split_text_for_cleaning(raw_text, max_chars=6000)
+    cleaned_chunks = []
+    for chunk in chunks:
+        prompt = (
+            "You are an OCR post-processor for scanned student answer scripts.\n"
+            f"{lang_note}"
+            "Given the raw OCR text below:\n"
+            "1. Fix obvious spelling and punctuation errors caused by OCR.\n"
+            "2. Improve spacing and formatting.\n"
+            "3. Replace any personal identifiers (names, roll numbers, seat numbers) with [REDACTED].\n"
+            "4. Preserve the student's intended meaning exactly.\n"
+            "5. Keep question numbers (e.g. Q1, Q2) intact.\n\n"
+            "Return ONLY the cleaned text, nothing else.\n\n"
+            "--- RAW OCR TEXT ---\n" + chunk
         )
-        return resp.choices[0].message.content.strip()
-    except Exception:
-        return clean_text_locally(raw_text)
+        try:
+            resp = client.chat.completions.create(
+                model=deployment,
+                messages=[{"role": "user", "content": prompt}],
+                temperature=0.1,
+                max_tokens=4096,
+            )
+            cleaned_chunks.append(resp.choices[0].message.content.strip())
+        except Exception:
+            cleaned_chunks.append(clean_text_locally(chunk))
+    return "\n\n".join(cleaned_chunks)
 def _split_unnumbered_sections(text: str) -> list:
     """Split unnumbered answer scripts into logical sections/paragraphs, ignoring headers & page numbers."""
     cleaned_lines = []
@@ -324,77 +384,100 @@ def _split_unnumbered_sections(text: str) -> list:
     return [b for b in merged if len(b.strip()) >= 15]
 
 
-def parse_questions(text: str, refs: dict = None) -> dict:
-    """Split cleaned text into {question_id: answer_text} supporting Q1/Ans 1, numbered lists, and unnumbered sections."""
-    explicit_pattern = (
-        r"(?:^|\n)\s*("
-        r"(?:Q(?:uestion|ue)?\.?\s*(?:No\.?)?\s*|Ans(?:wer)?\.?\s*(?:No\.?)?\s*|A)"
-        r"[-:\.]?\s*\d{1,2}(?:\s*\(?[a-z]\)?)?[\)\.\:\-]?"
-        r")(?=\s|$)"
-    )
-    parts = re.split(explicit_pattern, text, flags=re.IGNORECASE)
+def _extract_q_label(raw_marker: str) -> str:
+    """Normalize a detected question marker (including OCR-misread prefixes like 03., O4), G4.) to Q<num>[sub]."""
+    cleaned = re.sub(r"^[\s•\-\*]+", "", raw_marker.strip())
+    # Match optional sub-part only when attached without a space or inside parentheses: Q1a or Q1(a), NOT "Q3 A stack"
+    m = re.search(r"(\d{1,2})(?:\s*\(([a-z])\)|([a-z])(?=\s*[\)\.\:\-]|$))?", cleaned, re.IGNORECASE)
+    if not m:
+        return "Q1"
+    num = str(int(m.group(1)))  # strip leading zero e.g. 03 -> 3
+    sub = (m.group(2) or m.group(3) or "").upper()
+    return f"Q{num}{sub}"
 
-    answers = {}
+
+def _is_checklist_item(ans: str) -> bool:
+    """Return True if a parsed block looks like a short 1-line '?' checklist question."""
+    first_line = ans.splitlines()[0].strip() if ans else ""
+    return first_line.endswith("?") and len(first_line) < 90
+
+
+def _split_by_pattern(text: str, pattern: str) -> dict:
+    parts = re.split(pattern, text, flags=re.IGNORECASE)
+    out = {}
     i = 1
     while i < len(parts) - 1:
-        raw_marker = parts[i]
-        m = re.search(r"(\d{1,2})\s*\(?([a-z])?\)?", raw_marker, re.IGNORECASE)
-        if m:
-            num = m.group(1)
-            sub = (m.group(2) or "").upper()
-            q_label = f"Q{num}{sub}"
-        else:
-            q_label = "Q1"
-
-        answer_text = parts[i + 1].strip()
-        if answer_text:
-            answers[q_label] = (answers[q_label] + "\n" + answer_text) if q_label in answers else answer_text
+        q_label = _extract_q_label(parts[i])
+        ans = parts[i + 1].strip()
+        if ans:
+            out[q_label] = (out[q_label] + "\n" + ans) if q_label in out else ans
         i += 2
+    return out
+
+
+def parse_questions(text: str, refs: dict = None) -> dict:
+    """Split cleaned text into {question_id: answer_text} supporting all handwritten/OCR & unnumbered formats."""
+    # Strip page-break markers before splitting so they never leak into answer text
+    text = re.sub(r"(?:\n|^)\s*---\s*PAGE\s+BREAK\s*---\s*(?:\n|$)", "\n", text, flags=re.IGNORECASE)
+
+    # Explicit markers: Q1, Q.1, Q3.Answer, Q3)Answer, Q.No. 5, Question 3, Que 6, Ans 2, A1., 03., O4), G4., • Q3.
+    explicit_pattern = (
+        r"(?:^|\n)\s*(?:[•\-\*]\s*)?("
+        r"(?:Q(?:uestion|ue)?\.?\s*(?:No\.?)?\s*|Ans(?:wer)?\.?\s*(?:No\.?)?\s*|A(?=\s*\d+[\)\.\:\-]))"
+        r"[-:\.]?\s*\d{1,2}(?:\s*\([a-z]\)|[a-z](?=\s*[\)\.\:\-]|\s|$))?[\)\.\:\-]?"
+        r"|"
+        r"(?:0|O|G)\d{1,2}\s*[\)\.\:]"
+        r")(?=\s|[A-Za-z]|$)"
+    )
+    answers = _split_by_pattern(text, explicit_pattern)
+
+    # Inline markers on a single line: e.g. "Q1) ... Q2) ... Q3) ..."
+    inline_pattern = (
+        r"(?:^|\s)("
+        r"(?:Q(?:uestion|ue)?\.?\s*(?:No\.?)?\s*|Ans(?:wer)?\.?\s*(?:No\.?)?\s*)"
+        r"[-:\.]?\s*\d{1,2}(?:\s*\([a-z]\)|[a-z](?=[\)\.\:\-]))?[\)\.\:\-]"
+        r")(?=\s|[A-Za-z]|$)"
+    )
+    inline_answers = _split_by_pattern(text, inline_pattern)
+    if len(inline_answers) > len(answers):
+        answers = inline_answers
 
     if answers:
-        # Also check if bare numbered markers (e.g. 4., 7)) were mixed with Q1, Q2
+        # Check if bare numbered markers (e.g. 3., 4), (5)) were mixed with explicit Q1/Q2
         mixed_pattern = (
-            r"(?:^|\n)\s*("
-            r"(?:Q(?:uestion|ue)?\.?\s*(?:No\.?)?\s*|Ans(?:wer)?\.?\s*(?:No\.?)?\s*|A)"
-            r"[-:\.]?\s*\d{1,2}(?:\s*\(?[a-z]\)?)?[\)\.\:\-]?"
+            r"(?:^|\n)\s*(?:[•\-\*]\s*)?("
+            r"(?:Q(?:uestion|ue)?\.?\s*(?:No\.?)?\s*|Ans(?:wer)?\.?\s*(?:No\.?)?\s*|A(?=\s*\d+[\)\.\:\-]))"
+            r"[-:\.]?\s*\d{1,2}(?:\s*\([a-z]\)|[a-z](?=\s*[\)\.\:\-]|\s|$))?[\)\.\:\-]?"
+            r"|"
+            r"(?:0|O|G)\d{1,2}\s*[\)\.\:]"
+            r"|"
+            r"\(\s*(?:[1-9]|[12]\d|30)\s*\)"
             r"|"
             r"(?:[1-9]|[12]\d|30)\s*[\)\.\:]"
-            r")(?=\s|$)"
+            r")(?=\s|[A-Za-z]|$)"
         )
-        m_parts = re.split(mixed_pattern, text, flags=re.IGNORECASE)
-        if len(m_parts) > len(parts):
-            mixed = {}
-            k = 1
-            while k < len(m_parts) - 1:
-                mm = re.search(r"(\d{1,2})\s*\(?([a-z])?\)?", m_parts[k], re.IGNORECASE)
-                ql = f"Q{mm.group(1)}{(mm.group(2) or '').upper()}" if mm else "Q1"
-                at = m_parts[k + 1].strip()
-                if at:
-                    mixed[ql] = (mixed[ql] + "\n" + at) if ql in mixed else at
-                k += 2
-            first_lines = [v.splitlines()[0].strip() for v in mixed.values()]
-            if sum(1 for fl in first_lines if fl.endswith("?") and len(fl) < 90) < len(mixed) / 2:
+        mixed = _split_by_pattern(text, mixed_pattern)
+        if len(mixed) > len(answers):
+            # Keep mixed if added bare markers don't turn answers into short inner '?' checklists
+            added_keys = [k for k in mixed if k not in answers]
+            added_checklists = sum(1 for k in added_keys if _is_checklist_item(mixed[k]))
+            avg_added_len = (sum(len(mixed[k]) for k in added_keys) / len(added_keys)) if added_keys else 0
+            if added_keys and (added_checklists == 0 or avg_added_len >= 40):
                 return mixed
         return answers
 
-    # Try numbered lines (1., 2), ...) only if they look like real multi-word answers (not short ? checklist items)
-    num_pattern = r"(?:^|\n)\s*((?:[1-9]|[12]\d|30)\s*[\)\.\:])(?=\s|$)"
-    num_parts = re.split(num_pattern, text)
-    if len(num_parts) >= 5:
-        candidate = {}
-        j = 1
-        while j < len(num_parts) - 1:
-            m = re.search(r"(\d{1,2})", num_parts[j])
-            q_label = f"Q{m.group(1)}" if m else "Q1"
-            ans = num_parts[j + 1].strip()
-            if ans:
-                candidate[q_label] = (candidate[q_label] + "\n" + ans) if q_label in candidate else ans
-            j += 2
-        # Reject short checklist items (e.g. 1. Are all words...? 2. Are numbers...?)
-        first_lines = [v.splitlines()[0].strip() for v in candidate.values()]
-        q_mark_count = sum(1 for fl in first_lines if fl.endswith("?") and len(fl) < 90)
-        avg_len = sum(len(v) for v in candidate.values()) / len(candidate)
-        if candidate and avg_len > 60 and q_mark_count < len(candidate) / 2:
+    # Bare numbered / parenthesized markers: 1., 2), 1)Answer, (1), (2), (3)
+    num_pattern = (
+        r"(?:^|\n)\s*(?:[•\-\*]\s*)?("
+        r"\(\s*(?:[1-9]|[12]\d|30)\s*\)"
+        r"|"
+        r"(?:[1-9]|[12]\d|30)\s*[\)\.\:]"
+        r")(?=\s|[A-Za-z]|$)"
+    )
+    candidate = _split_by_pattern(text, num_pattern)
+    if len(candidate) >= 2:
+        q_mark_count = sum(1 for v in candidate.values() if _is_checklist_item(v))
+        if q_mark_count < len(candidate) / 2:
             return candidate
 
     # Fallback for unnumbered handwritten/typed scripts: split by headings/paragraphs
@@ -402,7 +485,6 @@ def parse_questions(text: str, refs: dict = None) -> dict:
     if not sections:
         return {"Q1": text.strip()} if text.strip() else {}
 
-    # If reference answers exist, align sections to configured Q_ids; otherwise Q1..Qn
     configured_qids = [
         q for q, r in (refs or {}).items()
         if isinstance(r, dict) and r.get("ref_answer", "").strip()
@@ -810,23 +892,31 @@ def upload():
 
         store = get_store()
         store["last_filename"] = filename
+        # Clear stale pipeline state from any previous upload
+        for stale_key in ("cleaned_text", "parsed_answers", "results", "redacted_count"):
+            store.pop(stale_key, None)
+
         sid = get_sid()
+        pdf_page_count = count_pdf_pages(filepath)
         with open(filepath, "rb") as pf:
             _get_redis().setex(f"aiv:pdf:{sid}", 3600, base64.b64encode(pf.read()).decode("ascii"))
         try:
-            raw_text = extract_text_from_pdf(filepath)
+            raw_text, pages_extracted = extract_text_from_pdf(filepath)
             store["raw_text_cached"] = raw_text
             store["raw_text"] = None
             store["ocr_error"] = None
+            store["pages_extracted"] = pages_extracted
         except Exception as e:
             store["raw_text_cached"] = ""
             store["ocr_error"] = str(e)
+            store["pages_extracted"] = 0
         finally:
             try:
                 os.remove(filepath)
             except OSError:
                 pass
 
+        store["pdf_page_count"] = pdf_page_count
         store["last_upload"] = "__cached__"
         save_store(store)
         flash(f"'{filename}' uploaded successfully!", "success")
@@ -865,10 +955,14 @@ def api_extract():
     try:
         if last_upload == "__cached__" and store.get("raw_text_cached") is not None:
             raw_text = store["raw_text_cached"]
+            pages_extracted = store.get("pages_extracted", 0)
         elif last_upload != "__cached__" and os.path.exists(last_upload):
-            raw_text = extract_text_from_pdf(last_upload)
+            raw_text, pages_extracted = extract_text_from_pdf(last_upload)
         else:
             return jsonify({"error": "Uploaded file is no longer available. Please upload the PDF again."}), 400
+
+        pdf_page_count = store.get("pdf_page_count", 0)
+        missing_pages = max(0, pdf_page_count - pages_extracted) if pdf_page_count > 0 else 0
 
         store["raw_text"] = raw_text
         save_store(store)
@@ -876,6 +970,9 @@ def api_extract():
             "status": "ok",
             "raw_text": raw_text,
             "total_chars": len(raw_text),
+            "pages_extracted": pages_extracted,
+            "pdf_page_count": pdf_page_count,
+            "missing_pages": missing_pages,
             "ocr_error": store.get("ocr_error"),
             "has_pdf": bool(_get_redis().exists(f"aiv:pdf:{get_sid()}")),
         })
